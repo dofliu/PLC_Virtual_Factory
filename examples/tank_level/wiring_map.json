@@ -1,0 +1,166 @@
+{
+  "scene_id": "tank_level",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕（常開 NO：按下=TRUE）"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕（常閉 NC：未按=TRUE）"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報復歸按鈕（NO）"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停安全迴路（常閉 NC：正常=TRUE）"
+    },
+    {
+      "plc_tag": "I_MotorOlOk",
+      "plant_signal": "fault.motor_overload",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "NC",
+      "invert": true,
+      "description": "進水幫浦過載保護（常閉 NC：正常=TRUE）"
+    },
+    {
+      "plc_tag": "I_HighFloat",
+      "plant_signal": "sensor.high_float",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "高液位浮球開關 LS-H"
+    },
+    {
+      "plc_tag": "I_LowFloat",
+      "plant_signal": "sensor.low_float",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "低液位浮球開關 LS-L"
+    },
+    {
+      "plc_tag": "I_LevelPct",
+      "plant_signal": "sensor.level_pct",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1231 AI4 · 超音波液位變送器 LT-01 (0..100%)"
+    },
+    {
+      "plc_tag": "Q_InletPump",
+      "plant_signal": "actuator.inlet_pump_cmd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "進水離心幫浦接觸器 P-01"
+    },
+    {
+      "plc_tag": "Q_Mixer",
+      "plant_signal": "actuator.mixer_cmd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "槽頂攪拌馬達接觸器 M-01"
+    },
+    {
+      "plc_tag": "Q_DrainValve",
+      "plant_signal": "actuator.drain_valve_cmd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "底部排水電磁閥 V-02"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 紅燈"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 蜂鳴器"
+    },
+    {
+      "plc_tag": "Q_DrainValvePct",
+      "plant_signal": "actuator.drain_valve_pct",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW80",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1232 AQ2 · 比例排水閥開度輸出 (0..100%)"
+    }
+  ]
+}

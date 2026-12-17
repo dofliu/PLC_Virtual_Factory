@@ -1,0 +1,573 @@
+"""FastAPI REST + WebSocket Server for PLC Virtual Factory."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import mimetypes
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+# Ensure correct MIME types on Windows (init() first so registry cannot overwrite .js -> text/plain)
+mimetypes.init()
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+_ASSET_MEDIA_TYPES = {
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json; charset=utf-8",
+    ".wasm": "application/wasm",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from ..ai_builder.custom_loader import delete_custom_scene_package
+from ..ai_builder.job_manager import BuildJobManager
+from ..ai_builder.llm_client import get_provider_catalog
+from ..config import (
+    CUSTOM_SCENES_DIR,
+    DEFAULT_PLC_HTTP_URL,
+    FRONTEND_DIST_DIR,
+    get_plc_st_auto_path,
+)
+from ..engine.sim_runner import SimulationRunner
+from ..plc_adapter import DirectPLCAdapter, PLCAdapterError, create_adapter
+from ..plc_adapter.hw_bridge import (
+    list_plc_st_auto_rack_examples,
+    load_plc_st_auto_rack_example,
+    parse_plc_st_auto_rack,
+)
+from ..scenes import create_scene, list_scenes
+from ..schema.scene_state import RackModuleSpec
+from ..wiring.auto_infer import infer_wiring, recommend_scene_id
+from ..wiring.mapper import WiringMap
+from ..wiring.scene_generator import generate_scene_configuration
+
+
+class StepRequest(BaseModel):
+    steps: int = Field(default=1, ge=1, le=500)
+
+
+class ResetRequest(BaseModel):
+    warm: bool = False
+
+
+class SpeedRequest(BaseModel):
+    speed_scale: float = Field(default=1.0, ge=0.1, le=4.0)
+
+
+class OperatorActionRequest(BaseModel):
+    action: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class FaultRequest(BaseModel):
+    fault_id: str
+    active: bool
+
+
+class STCheckRequest(BaseModel):
+    code: str
+    profile: str = "iec"
+
+
+class STLoadRequest(BaseModel):
+    code: str
+    scan_ms: int = Field(default=10, ge=1, le=500)
+    profile: str = "iec"
+    reset_scene: bool = True
+
+
+class AdapterSwitchRequest(BaseModel):
+    mode: str = "direct"
+    http_url: str | None = None
+
+
+class SceneSwitchRequest(BaseModel):
+    scene_id: str
+
+
+class LayoutUpdateRequest(BaseModel):
+    layout: dict[str, Any] = Field(default_factory=dict)
+    rack_modules: list[RackModuleSpec] | None = None
+
+
+class WiringInferRequest(BaseModel):
+    code: str
+    scene_id: str | None = None
+
+
+class ConfigGenerateRequest(BaseModel):
+    requirement: str = ""
+    code: str | None = None
+
+
+class ConfigDeployRequest(BaseModel):
+    scene_id: str
+    layout: dict[str, Any] = Field(default_factory=dict)
+    rack_modules: list[RackModuleSpec] | None = None
+    wiring_map: WiringMap | None = None
+    code: str | None = None
+
+
+class AICustomSceneRequest(BaseModel):
+    requirement: str = ""
+    provider: str = "anthropic"
+    model: str | None = None
+    st_code: str | None = None
+    rack_config: dict[str, Any] | None = None
+    tags_csv: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class ParseRackRequest(BaseModel):
+    rack_config: dict[str, Any]
+
+
+class ConnectionHub:
+    def __init__(self) -> None:
+        self._clients: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._clients.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._clients.discard(ws)
+
+    async def broadcast_json(self, payload: dict[str, Any]) -> None:
+        if not self._clients:
+            return
+        dead: list[WebSocket] = []
+        for ws in list(self._clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._clients.discard(ws)
+
+
+def create_app(
+    scene_id: str = "conveyor_sorting",
+    adapter_mode: str = "direct",
+    http_url: str | None = None,
+    auto_start: bool = True,
+) -> FastAPI:
+    scene = create_scene(scene_id)
+    adapter = create_adapter(mode=adapter_mode, http_url=http_url or DEFAULT_PLC_HTTP_URL)
+    runner = SimulationRunner(scene=scene, adapter=adapter)
+    if auto_start:
+        runner.start()
+    hub = ConnectionHub()
+    job_manager = BuildJobManager()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stop_event = asyncio.Event()
+
+        async def sim_loop() -> None:
+            last_t = time.perf_counter()
+            acc = 0.0
+            while not stop_event.is_set():
+                now = time.perf_counter()
+                elapsed = min(0.1, now - last_t)
+                last_t = now
+                if runner.running:
+                    dt_real = (runner.physics_dt_ms / 1000.0) / max(0.1, runner.speed_scale)
+                    acc += elapsed
+                    steps = int(acc // dt_real)
+                    if steps > 0:
+                        steps = min(steps, 5)
+                        acc -= steps * dt_real
+                        state = runner.tick(steps)
+                        await hub.broadcast_json({"type": "state", "data": state.model_dump()})
+                else:
+                    acc = 0.0
+                await asyncio.sleep(0.01)
+
+        task = asyncio.create_task(sim_loop())
+        try:
+            yield
+        finally:
+            stop_event.set()
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            runner.close()
+
+    app = FastAPI(
+        title="PLC Virtual Factory",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.state.runner = runner
+    app.state.hub = hub
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    async def _push_state() -> dict[str, Any]:
+        data = runner.get_state().model_dump()
+        await hub.broadcast_json({"type": "state", "data": data})
+        return data
+
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "scene_id": runner.scene.scene_id,
+            "adapter_mode": runner.adapter.mode,
+            "running": runner.running,
+        }
+
+    @app.get("/api/scenes")
+    async def get_scenes() -> dict[str, Any]:
+        return {"scenes": list_scenes(), "active": runner.scene.scene_id}
+
+    @app.post("/api/scene/switch")
+    async def switch_scene(req: SceneSwitchRequest) -> dict[str, Any]:
+        try:
+            new_scene = create_scene(req.scene_id)
+            runner.switch_scene(new_scene)
+        except (KeyError, PLCAdapterError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        state = await _push_state()
+        return {"ok": True, "scene_id": runner.scene.scene_id, "state": state}
+
+    @app.get("/api/layout")
+    async def get_layout() -> dict[str, Any]:
+        return {
+            "scene_id": runner.scene.scene_id,
+            "layout": runner.scene.get_layout(),
+            "rack_modules": [m.model_dump() for m in runner.rack_modules],
+        }
+
+    @app.post("/api/layout")
+    async def update_layout(req: LayoutUpdateRequest) -> dict[str, Any]:
+        runner.apply_layout_and_rack(layout=req.layout, rack_modules=req.rack_modules)
+        state = await _push_state()
+        return {"ok": True, "state": state}
+
+    @app.post("/api/wiring/infer")
+    async def infer_wiring_api(req: WiringInferRequest) -> dict[str, Any]:
+        """Mode A: parse ST code read-only and auto-infer scene, wiring, and S7-1200 rack."""
+        probe = DirectPLCAdapter()
+        try:
+            meta = probe.load(req.code, scan_ms=10)
+        except PLCAdapterError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            probe.close()
+
+        rec_scene_id = req.scene_id or recommend_scene_id(req.code, meta)
+        target_scene = create_scene(rec_scene_id)
+        inferred = infer_wiring(req.code, meta, target_scene.default_wiring_map())
+        return {
+            "ok": True,
+            "recommended_scene_id": rec_scene_id,
+            "recommended_scene_name": target_scene.scene_name,
+            "wiring_map": inferred["wiring_map"].model_dump(),
+            "diagnostics": inferred["diagnostics"],
+            "matched_count": inferred["matched_count"],
+            "total_count": inferred["total_count"],
+            "recommended_rack": inferred["recommended_rack"],
+        }
+
+    @app.post("/api/config/generate")
+    async def generate_config_api(req: ConfigGenerateRequest) -> dict[str, Any]:
+        """Mode C: generate declarative scene layout, rack, and wiring from requirement + optional ST."""
+        try:
+            result = generate_scene_configuration(req.requirement, runner.adapter, st_code=req.code)
+        except PLCAdapterError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **result}
+
+    @app.post("/api/config/deploy")
+    async def deploy_config_api(req: ConfigDeployRequest) -> dict[str, Any]:
+        """Atomically deploy Mode A / B / C configuration into live Virtual Factory."""
+        try:
+            new_scene = create_scene(req.scene_id)
+            runner.switch_scene(
+                new_scene=new_scene,
+                layout=req.layout or None,
+                rack_modules=req.rack_modules,
+                wiring_map=req.wiring_map,
+                st_code=req.code,
+            )
+        except (KeyError, PLCAdapterError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        state = await _push_state()
+        return {"ok": True, "state": state}
+
+    @app.get("/api/ai/providers")
+    async def get_ai_providers(refresh: bool = False) -> dict[str, Any]:
+        """List supported LLM providers with live-fetched newest models and boolean env key status."""
+        return {"providers": get_provider_catalog(refresh=refresh)}
+
+    @app.get("/api/plc_st_auto/examples")
+    async def get_plc_st_auto_examples() -> dict[str, Any]:
+        """Read-only list of official PLC_ST_Auto rack bundles (rack.json + .st + .csv)."""
+        return {"examples": list_plc_st_auto_rack_examples()}
+
+    @app.get("/api/plc_st_auto/examples/{example_id}")
+    async def get_plc_st_auto_example_detail(example_id: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", example_id):
+            raise HTTPException(status_code=404, detail="invalid example_id")
+        try:
+            return {"ok": True, "bundle": load_plc_st_auto_rack_example(example_id)}
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/plc_st_auto/parse_rack")
+    async def parse_plc_st_auto_rack_api(req: ParseRackRequest) -> dict[str, Any]:
+        try:
+            parsed = parse_plc_st_auto_rack(req.rack_config)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"rack.json 解析失敗: {exc}") from exc
+        return {
+            "ok": True,
+            "name": parsed.name,
+            "rack_modules": [m.model_dump() for m in parsed.rack_modules],
+            "analog_channels": list(parsed.analog_by_addr.values()),
+            "issues": parsed.issues,
+        }
+
+    @app.post("/api/ai/custom_scene/generate")
+    async def start_ai_custom_scene(req: AICustomSceneRequest) -> dict[str, Any]:
+        """Start non-blocking 4-piece closed-loop AI custom production line generation."""
+        if not req.requirement.strip() and not (req.st_code and req.st_code.strip()):
+            raise HTTPException(status_code=400, detail="請輸入產線需求或匯入 PLC_ST_Auto ST 程式")
+        job = job_manager.start_job(
+            requirement=req.requirement,
+            provider=req.provider,
+            model=req.model,
+            user_st_code=req.st_code,
+            rack_config=req.rack_config,
+            tags_csv=req.tags_csv,
+            api_key=req.api_key,
+            base_url=req.base_url,
+        )
+        return {"ok": True, "job_id": job.job_id, "job": job.to_dict()}
+
+    @app.get("/api/ai/jobs/{job_id}")
+    async def get_ai_job(job_id: str) -> dict[str, Any]:
+        job = job_manager.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="job not found")
+        return {"ok": True, "job": job}
+
+    @app.delete("/api/custom_cell/{scene_id}")
+    async def delete_custom_cell(scene_id: str) -> dict[str, Any]:
+        """Delete an AI-generated custom scene package from disk."""
+        try:
+            deleted = delete_custom_scene_package(scene_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail="custom scene not found")
+        if runner.scene.scene_id == scene_id:
+            runner.switch_scene(create_scene("conveyor_sorting"))
+            await _push_state()
+        return {"ok": True, "scenes": list_scenes()}
+
+    @app.get("/api/state")
+    async def get_state() -> dict[str, Any]:
+        return runner.get_state().model_dump()
+
+    @app.post("/api/sim/start")
+    async def sim_start() -> dict[str, Any]:
+        runner.start()
+        return await _push_state()
+
+    @app.post("/api/sim/pause")
+    async def sim_pause() -> dict[str, Any]:
+        runner.pause()
+        return await _push_state()
+
+    @app.post("/api/sim/step")
+    async def sim_step(req: StepRequest) -> dict[str, Any]:
+        runner.tick(req.steps)
+        return await _push_state()
+
+    @app.post("/api/sim/reset")
+    async def sim_reset(req: ResetRequest) -> dict[str, Any]:
+        runner.reset(warm=req.warm)
+        return await _push_state()
+
+    @app.post("/api/sim/speed")
+    async def sim_speed(req: SpeedRequest) -> dict[str, Any]:
+        runner.set_speed_scale(req.speed_scale)
+        return await _push_state()
+
+    @app.post("/api/operator")
+    async def operator_action(req: OperatorActionRequest) -> dict[str, Any]:
+        try:
+            runner.operator_action(req.action, req.payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _push_state()
+
+    @app.post("/api/fault")
+    async def set_fault(req: FaultRequest) -> dict[str, Any]:
+        try:
+            runner.set_fault(req.fault_id, req.active)
+        except KeyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _push_state()
+
+    @app.get("/api/st")
+    async def get_st() -> dict[str, Any]:
+        return {
+            "code": runner.st_code,
+            "default_code": runner.scene.default_st_code(),
+            "scan_ms": runner.scan_ms,
+            "wiring": runner.get_wiring_status(),
+        }
+
+    @app.post("/api/st/check")
+    async def check_st(req: STCheckRequest) -> dict[str, Any]:
+        try:
+            issues = runner.check_program(req.code, profile=req.profile)
+        except PLCAdapterError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "ok": not any(i.severity == "error" for i in issues),
+            "issues": [{"severity": i.severity, "line": i.line, "msg": i.msg} for i in issues],
+        }
+
+    @app.post("/api/st/load")
+    async def load_st(req: STLoadRequest) -> dict[str, Any]:
+        try:
+            wiring = runner.load_program(
+                req.code,
+                scan_ms=req.scan_ms,
+                profile=req.profile,
+                reset_scene=req.reset_scene,
+            )
+        except PLCAdapterError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        state = await _push_state()
+        return {"ok": True, "wiring": wiring, "state": state}
+
+    @app.get("/api/wiring")
+    async def get_wiring() -> dict[str, Any]:
+        return {
+            "map": runner.wiring_map.model_dump(),
+            "bindings": runner.get_wiring_status(),
+        }
+
+    _HW_FILE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*\.(webp|json)$")
+
+    @app.get("/api/hw/{catalog}/{filename}")
+    async def get_plc_hw_asset(catalog: str, filename: str):
+        """Read-only proxy for PLC_ST_Auto's Blender-rendered PLC rack assets (zero writes)."""
+        if not re.fullmatch(r"[a-z0-9_]+", catalog) or not _HW_FILE_RE.fullmatch(filename):
+            raise HTTPException(status_code=404, detail="invalid hardware asset")
+        hw_root = (get_plc_st_auto_path() / "plc_st" / "web" / "hw" / catalog).resolve()
+        target = (hw_root / filename).resolve()
+        if not str(target).startswith(str(hw_root)) or not target.is_file():
+            raise HTTPException(status_code=404, detail="hardware asset not found")
+        media_type = "image/webp" if target.suffix == ".webp" else "application/json; charset=utf-8"
+        return FileResponse(str(target), media_type=media_type)
+
+    @app.get("/api/custom_cell/{scene_id}/plugin.js")
+    async def get_custom_cell_plugin(scene_id: str):
+        """Serve a dynamically loaded Three.js 3D industrial cell plugin script."""
+        if not re.fullmatch(r"[a-z0-9_]+", scene_id):
+            raise HTTPException(status_code=404, detail="invalid scene_id")
+        root = CUSTOM_SCENES_DIR.resolve()
+        target = (root / scene_id / "cell_3d_plugin.js").resolve()
+        if not str(target).startswith(str(root)) or not target.is_file():
+            raise HTTPException(status_code=404, detail="custom cell 3D plugin not found")
+        return FileResponse(
+            str(target),
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/wiring")
+    async def update_wiring(wiring_map: WiringMap) -> dict[str, Any]:
+        bindings = runner.update_wiring(wiring_map)
+        state = await _push_state()
+        return {"ok": True, "bindings": bindings, "state": state}
+
+    @app.post("/api/adapter")
+    async def switch_adapter(req: AdapterSwitchRequest) -> dict[str, Any]:
+        try:
+            runner.switch_adapter(mode=req.mode, http_url=req.http_url or DEFAULT_PLC_HTTP_URL)
+        except PLCAdapterError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        state = await _push_state()
+        return {"ok": True, "adapter_mode": runner.adapter.mode, "state": state}
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await hub.connect(ws)
+        try:
+            await ws.send_json({"type": "state", "data": runner.get_state().model_dump()})
+            while True:
+                msg = await ws.receive_json()
+                mtype = msg.get("type")
+                if mtype == "operator":
+                    runner.operator_action(msg["action"], msg.get("payload") or {})
+                    await _push_state()
+                elif mtype == "fault":
+                    runner.set_fault(msg["fault_id"], bool(msg["active"]))
+                    await _push_state()
+                elif mtype == "sim":
+                    cmd = msg.get("cmd")
+                    if cmd == "start":
+                        runner.start()
+                    elif cmd == "pause":
+                        runner.pause()
+                    elif cmd == "step":
+                        runner.tick(int(msg.get("steps", 1)))
+                    elif cmd == "reset":
+                        runner.reset(warm=bool(msg.get("warm", False)))
+                    elif cmd == "speed":
+                        runner.set_speed_scale(float(msg.get("speed_scale", 1.0)))
+                    await _push_state()
+                elif mtype == "ping":
+                    await ws.send_json({"type": "pong"})
+        except WebSocketDisconnect:
+            hub.disconnect(ws)
+        except Exception:
+            hub.disconnect(ws)
+
+    # Serve built React frontend if available (explicit media types to bypass broken Windows registry MIME)
+    dist_dir: Path = FRONTEND_DIST_DIR
+    if dist_dir.is_dir():
+        assets_dir = (dist_dir / "assets").resolve()
+        if assets_dir.is_dir():
+            @app.get("/assets/{file_path:path}")
+            async def serve_asset(file_path: str):
+                target = (assets_dir / file_path).resolve()
+                if not str(target).startswith(str(assets_dir)) or not target.is_file():
+                    raise HTTPException(status_code=404, detail="asset not found")
+                media_type = _ASSET_MEDIA_TYPES.get(target.suffix.lower())
+                return FileResponse(str(target), media_type=media_type)
+
+        @app.get("/")
+        async def serve_index():
+            return FileResponse(str(dist_dir / "index.html"), media_type="text/html; charset=utf-8")
+
+    return app

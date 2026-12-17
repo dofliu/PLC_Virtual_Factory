@@ -1,0 +1,286 @@
+{
+  "scene_name": "CELL-AI · 加熱攪拌反應槽產線",
+  "description": "CPU 1215C 搭配 SB 1231 AI1 訊號板與 SM 1223 的加熱攪拌反應槽，含可開啟槽蓋、變頻攪拌馬達、外部循環泵與流量計、電熱夾套與槽溫感測器，具類比溢位與接觸器回授故障保護。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1215C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1215C DC/DC/DC"
+    },
+    {
+      "slot": 0,
+      "model": "SB 1231 AI1",
+      "role": "sb",
+      "label": "訊號板 SB · SB 1231 AI1"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1223 DI8/DQ8",
+      "role": "di_dq",
+      "label": "插槽 2 · SM 1223 DI8/DQ8"
+    }
+  ],
+  "faults": [
+    {
+      "id": "temp_ai_overflow",
+      "label": "槽溫類比上溢",
+      "description": "槽溫傳送器 AI_Temp 讀值上溢至 32767（>11.759 V），觸發類比故障跳脫並鎖定警報燈",
+      "category": "sensor"
+    },
+    {
+      "id": "flow_ai_underflow",
+      "label": "流量類比下溢",
+      "description": "流量計 AI_Flow 讀值下溢至 -32768（< -3.52 mA），觸發類比故障跳脫並鎖定警報燈",
+      "category": "sensor"
+    },
+    {
+      "id": "lid_open",
+      "label": "槽蓋開啟",
+      "description": "槽蓋極限開關 I_LidClosed 斷開，攪拌與加熱立即停止",
+      "category": "mechanical"
+    },
+    {
+      "id": "agitator_no_feedback",
+      "label": "攪拌接觸器無回授",
+      "description": "Q_Agitator 輸出 3 秒後仍無接觸器回授 I_AgitatorFb，警報燈栓鎖並停機",
+      "category": "electrical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "RUN_HEAT (攪拌加熱中)",
+    "20": "RUN_HOLD (保溫攪拌)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "槽蓋開啟",
+    "3": "攪拌接觸器無回授",
+    "4": "槽溫類比上溢",
+    "5": "流量類比下溢",
+    "6": "槽溫過高跳脫 (>=90°C)"
+  },
+  "hud_metrics": [
+    {
+      "label": "槽溫",
+      "key": "temp_c",
+      "source": "custom",
+      "unit": "°C",
+      "sub": "設定 60°C / 跳脫 90°C"
+    },
+    {
+      "label": "循環流量",
+      "key": "flow_m3h",
+      "source": "custom",
+      "unit": "m³/h",
+      "sub": "加熱最低 2 m³/h"
+    },
+    {
+      "label": "攪拌轉速",
+      "key": "AQ_Speed",
+      "source": "plc",
+      "unit": "raw",
+      "sub": "0..1500 rpm"
+    },
+    {
+      "label": "加熱器",
+      "key": "Q_Heater",
+      "source": "plc",
+      "unit": "",
+      "sub": "固態繼電器輸出"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "open_lid",
+      "label": "開啟槽蓋",
+      "style": "metal"
+    },
+    {
+      "action": "close_lid",
+      "label": "關閉槽蓋",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "mixer_tank",
+      "label": "加熱攪拌反應槽",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.2,
+        0.0
+      ],
+      "highlightRadius": 0.6,
+      "tags": [
+        "Q_Heater",
+        "AI_Temp"
+      ],
+      "internals": [
+        "temp_c"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.8"
+      ],
+      "description": "含電熱夾套的反應槽本體，內裝槽溫感測器"
+    },
+    {
+      "id": "tank_lid",
+      "label": "可開啟槽蓋",
+      "category": "sensor",
+      "worldAnchor": [
+        0.0,
+        0.9,
+        0.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "I_LidClosed"
+      ],
+      "internals": [],
+      "timers": [],
+      "ledIds": [
+        "DI.8"
+      ],
+      "description": "槽蓋極限開關，關閉為 TRUE"
+    },
+    {
+      "id": "agitator_motor",
+      "label": "槽頂變頻攪拌馬達",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.1,
+        0.0
+      ],
+      "highlightRadius": 0.35,
+      "tags": [
+        "Q_Agitator",
+        "I_AgitatorFb",
+        "AQ_Speed"
+      ],
+      "internals": [
+        "fb_timer"
+      ],
+      "timers": [
+        "fb_timer"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DI.3"
+      ],
+      "description": "變頻攪拌馬達，0-20mA 速度命令 0..1500 rpm，含接觸器回授"
+    },
+    {
+      "id": "circ_pump_flowmeter",
+      "label": "外部循環泵與流量計",
+      "category": "sensor",
+      "worldAnchor": [
+        1.2,
+        0.2,
+        0.5
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "AI_Flow"
+      ],
+      "internals": [
+        "flow_m3h"
+      ],
+      "timers": [],
+      "ledIds": [],
+      "description": "外部循環泵與流量計，0-20mA 對應 0..20 m³/h"
+    },
+    {
+      "id": "temp_sensor",
+      "label": "槽溫傳送器",
+      "category": "sensor",
+      "worldAnchor": [
+        0.4,
+        0.5,
+        0.0
+      ],
+      "highlightRadius": 0.25,
+      "tags": [
+        "AI_Temp"
+      ],
+      "internals": [
+        "temp_c"
+      ],
+      "timers": [],
+      "ledIds": [],
+      "description": "槽溫傳送器 0-10V 對應 0..150 °C"
+    },
+    {
+      "id": "alarm_lamp",
+      "label": "警報燈",
+      "category": "actuator",
+      "worldAnchor": [
+        -1.0,
+        1.4,
+        0.0
+      ],
+      "highlightRadius": 0.25,
+      "tags": [
+        "Q_AlarmLamp"
+      ],
+      "internals": [],
+      "timers": [],
+      "ledIds": [
+        "DQ.9"
+      ],
+      "description": "異常警報栓鎖指示燈"
+    }
+  ],
+  "scene_id": "heated_mixer_tank_1215c",
+  "rack_config": {
+    "name": "加熱攪拌槽(CPU 1215C + 類比訊號板 + SM 1223)",
+    "note": "E11 H6 手冊範例(使用手冊第 9 章「選擇機型與模組」):CPU 1215C DC/DC/DC(內建 AI 0–10 V、AQ 0–20 mA)+ 訊號板 SB 1231 AI1 + 插槽 2 SM 1223 DI8/DQ8;位址為 TIA Portal 預設配置(CPU、訊號板、插槽 2 為手冊數字,待實機 HV-S11);類比量程 / 工程值見 analog(待實機 HV-S12)",
+    "catalog": "s7_1200",
+    "cpu": {
+      "model": "CPU 1215C DC/DC/DC",
+      "analog": {
+        "AI.0": {
+          "range": "0-10V",
+          "scale": [
+            0,
+            150
+          ],
+          "unit": "°C",
+          "note": "槽溫傳送器 0–10 V"
+        },
+        "AQ.0": {
+          "range": "0-20mA",
+          "scale": [
+            0,
+            1500
+          ],
+          "unit": "rpm",
+          "note": "攪拌變頻器速度命令"
+        }
+      }
+    },
+    "sb": {
+      "model": "SB 1231 AI1",
+      "analog": {
+        "AI.0": {
+          "range": "0-20mA",
+          "scale": [
+            0,
+            20
+          ],
+          "unit": "m³/h",
+          "note": "循環流量計 0–20 mA(沒有斷線偵測)"
+        }
+      }
+    },
+    "slots": {
+      "2": "SM 1223 DI8/DQ8"
+    }
+  },
+  "created_by": "anthropic:claude-sonnet-5-5"
+}

@@ -1,0 +1,576 @@
+{
+  "scene_id": "asrs_stacker_crane_2x3",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕，上升沿啟動或恢復自動循環"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕常閉回路，正常為 TRUE，按下後暫停並要求重新啟動"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報手動復歸按鈕，不直接重新啟動設備"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停回路狀態回饋，正常為 TRUE，急停鎖存時為 FALSE"
+    },
+    {
+      "plc_tag": "I_ClearRackPB",
+      "plant_signal": "panel.clear_rack_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "一鍵清空料架按鈕，滿架待機時以上升沿請求逆序出庫"
+    },
+    {
+      "plc_tag": "I_InfeedPE",
+      "plant_signal": "sensor.infeed_pe",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "入庫輸送台光電感測，料箱到位為 TRUE"
+    },
+    {
+      "plc_tag": "I_ForkHome",
+      "plant_signal": "sensor.fork_home",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "貨叉完全縮回原點確認"
+    },
+    {
+      "plc_tag": "I_ForkEnd",
+      "plant_signal": "sensor.fork_end",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "貨叉完全伸出極限確認"
+    },
+    {
+      "plc_tag": "I_ForkLoad",
+      "plant_signal": "sensor.fork_load",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "貨叉負載感測，承載料箱時為 TRUE"
+    },
+    {
+      "plc_tag": "I_ServoReady",
+      "plant_signal": "sensor.servo_ready",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "堆垛機伺服驅動器就緒回饋"
+    },
+    {
+      "plc_tag": "I_ServoOverload",
+      "plant_signal": "fault.servo_overload",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "伺服驅動器主動高電位過載故障回饋，正常為 FALSE，過載為 TRUE，符合 ST 警報 102 邏輯；非正常就緒型 NC 訊號"
+    },
+    {
+      "plc_tag": "I_LiftJam",
+      "plant_signal": "fault.lift_jam",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "升降機構卡阻故障回饋，卡阻時為 TRUE，觸發警報 103"
+    },
+    {
+      "plc_tag": "I_OutfeedReady",
+      "plant_signal": "sensor.outfeed_ready",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "下游出庫接收許可回饋"
+    },
+    {
+      "plc_tag": "I_AxisStandstill",
+      "plant_signal": "sensor.axis_standstill",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "水平與垂直軸均已靜止的綜合回饋"
+    },
+    {
+      "plc_tag": "I_Slot1Occupied",
+      "plant_signal": "sensor.slot_1_occupied",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH0，第一層第一列儲位占用感測"
+    },
+    {
+      "plc_tag": "I_Slot2Occupied",
+      "plant_signal": "sensor.slot_2_occupied",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH1，第一層第二列儲位占用感測"
+    },
+    {
+      "plc_tag": "I_Slot3Occupied",
+      "plant_signal": "sensor.slot_3_occupied",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH2，第一層第三列儲位占用感測"
+    },
+    {
+      "plc_tag": "I_Slot4Occupied",
+      "plant_signal": "sensor.slot_4_occupied",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH3，第二層第一列儲位占用感測"
+    },
+    {
+      "plc_tag": "I_Slot5Occupied",
+      "plant_signal": "sensor.slot_5_occupied",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH4，第二層第二列儲位占用感測"
+    },
+    {
+      "plc_tag": "I_Slot6Occupied",
+      "plant_signal": "sensor.slot_6_occupied",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH5，第二層第三列儲位占用感測"
+    },
+    {
+      "plc_tag": "I_SafetyReady",
+      "plant_signal": "sensor.safety_ready",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH6，獨立安全回路就緒狀態回饋"
+    },
+    {
+      "plc_tag": "I_LiftBrakeReady",
+      "plant_signal": "sensor.lift_brake_ready",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8 CH7，升降煞車及驅動器就緒回饋"
+    },
+    {
+      "plc_tag": "I_XPosition_mm",
+      "plant_signal": "sensor.x_position_mm",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1231 AI4 CH0 水平位置回饋；%IW64 為原始類比字位址，介面換算為 REAL 工程值 mm，不直接將 16 位元原始字解讀為 REAL"
+    },
+    {
+      "plc_tag": "I_ZHeight_mm",
+      "plant_signal": "sensor.z_height_mm",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW66",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1231 AI4 CH1 垂直高度回饋；%IW66 為原始類比字位址，介面換算為 REAL 工程值 mm，不直接將 16 位元原始字解讀為 REAL"
+    },
+    {
+      "plc_tag": "I_XEncoderValid",
+      "plant_signal": "sensor.x_encoder_valid",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX3.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "水平編碼器通道診斷有效旗標，數位孿生虛擬輸入映射，實機由 AI 通道診斷產生，不占用額外 DI 端子"
+    },
+    {
+      "plc_tag": "I_ZEncoderValid",
+      "plant_signal": "sensor.z_encoder_valid",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX3.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "升降編碼器通道診斷有效旗標，數位孿生虛擬輸入映射，實機由 AI 通道診斷產生，不占用額外 DI 端子"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "綠色運轉燈，自動入庫常亮、清空模式閃爍"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "黃色待機燈，初始待機、滿架及清空期間常亮，暫停時閃爍"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "紅色異常警示燈，警報鎖存時常亮"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報蜂鳴器，以 500 ms 閃爍時基間歇鳴響"
+    },
+    {
+      "plc_tag": "Q_InfeedConveyor",
+      "plant_signal": "actuator.infeed_conveyor",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "左側輸送台正轉入庫命令"
+    },
+    {
+      "plc_tag": "Q_OutfeedConveyor",
+      "plant_signal": "actuator.outfeed_conveyor",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "左側輸送台反轉出庫命令，與正轉互斥"
+    },
+    {
+      "plc_tag": "Q_ServoEnable",
+      "plant_signal": "actuator.servo_enable",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "堆垛機雙軸伺服一般運轉使能，不取代安全 STO"
+    },
+    {
+      "plc_tag": "Q_XMoveEnable",
+      "plant_signal": "actuator.x_move_enable",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "水平穿梭定位動作許可，貨叉必須完全縮回"
+    },
+    {
+      "plc_tag": "Q_ZMoveEnable",
+      "plant_signal": "actuator.z_move_enable",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "垂直升降定位動作許可，須符合煞車、貨叉及取放區間互鎖"
+    },
+    {
+      "plc_tag": "Q_XTarget_mm",
+      "plant_signal": "actuator.x_target_mm",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW80",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "水平伺服目標位置 REAL 工程值 mm；%QW80 為數位孿生邏輯通道起始位址，預留 4 位元組，非實體 AQ，實機須由驅動器通訊介面傳送"
+    },
+    {
+      "plc_tag": "Q_ZTarget_mm",
+      "plant_signal": "actuator.z_target_mm",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW84",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "垂直伺服目標高度 REAL 工程值 mm；%QW84 為數位孿生邏輯通道起始位址，預留 4 位元組，非實體 AQ，實機須由驅動器通訊介面傳送"
+    },
+    {
+      "plc_tag": "Q_ForkExtend",
+      "plant_signal": "actuator.fork_extend",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "伸縮貨叉伸出命令，雙軸靜止且取放位置對準時允許"
+    },
+    {
+      "plc_tag": "Q_ForkRetract",
+      "plant_signal": "actuator.fork_retract",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX2.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "貨叉縮回命令；數位孿生虛擬輸出，超出 CPU 本體 10 點 DQ，實機須經遠端 I/O 或驅動器通訊介面實現"
+    },
+    {
+      "plc_tag": "Q_LiftBrakeRelease",
+      "plant_signal": "actuator.lift_brake_release",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX2.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "升降煞車釋放請求；數位孿生虛擬輸出，實機須經驅動器通訊介面實現，由具備受控停止與防墜功能的系統執行"
+    },
+    {
+      "plc_tag": "Q_AutoRunning",
+      "plant_signal": "status.auto_running",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX3.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "自動運轉狀態，HMI 與數位孿生虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_RackFull",
+      "plant_signal": "status.rack_full",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX3.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "六個儲位均已占用且庫存順序有效，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_RackEmpty",
+      "plant_signal": "status.rack_empty",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX3.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "六個實體儲位均無料箱，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_ClearActive",
+      "plant_signal": "status.clear_active",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX3.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "清空出庫模式有效旗標，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_AlarmActive",
+      "plant_signal": "status.alarm_active",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX3.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "異常警報鎖存旗標，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_AlarmCode",
+      "plant_signal": "status.alarm_code",
+      "direction": "plc_to_plant",
+      "data_type": "INT",
+      "address": "%QW90",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "目前警報代碼，0 表示正常，HMI 虛擬數值輸出"
+    },
+    {
+      "plc_tag": "Q_TargetSlot",
+      "plant_signal": "status.target_slot",
+      "direction": "plc_to_plant",
+      "data_type": "INT",
+      "address": "%QW92",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "目前目標儲位編號 1 至 6，HMI 虛擬數值輸出"
+    },
+    {
+      "plc_tag": "Q_StoredCount",
+      "plant_signal": "status.stored_count",
+      "direction": "plc_to_plant",
+      "data_type": "INT",
+      "address": "%QW94",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "已提交庫存數量 0 至 6 箱，HMI 虛擬數值輸出"
+    },
+    {
+      "plc_tag": "Q_CycleCount",
+      "plant_signal": "status.cycle_count",
+      "direction": "plc_to_plant",
+      "data_type": "DINT",
+      "address": "%QD96",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "累計完成入庫並返回原點的循環次數，32 位元 HMI 虛擬數值輸出"
+    },
+    {
+      "plc_tag": "Q_ClearCount",
+      "plant_signal": "status.clear_count",
+      "direction": "plc_to_plant",
+      "data_type": "DINT",
+      "address": "%QD100",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "累計清空出庫且已離開輸送台的料箱數量，32 位元 HMI 虛擬數值輸出"
+    },
+    {
+      "plc_tag": "Q_StateNo",
+      "plant_signal": "status.state_no",
+      "direction": "plc_to_plant",
+      "data_type": "INT",
+      "address": "%QW104",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "目前 PLC 狀態機步序編號，對應 manifest.state_labels，HMI 虛擬數值輸出"
+    },
+    {
+      "plc_tag": "Q_Slot1Occupied",
+      "plant_signal": "status.slot_1_occupied",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX4.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "1 號儲位實體占用回饋鏡像，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_Slot2Occupied",
+      "plant_signal": "status.slot_2_occupied",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX4.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "2 號儲位實體占用回饋鏡像，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_Slot3Occupied",
+      "plant_signal": "status.slot_3_occupied",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX4.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "3 號儲位實體占用回饋鏡像，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_Slot4Occupied",
+      "plant_signal": "status.slot_4_occupied",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX4.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "4 號儲位實體占用回饋鏡像，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_Slot5Occupied",
+      "plant_signal": "status.slot_5_occupied",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX4.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "5 號儲位實體占用回饋鏡像，HMI 虛擬狀態輸出"
+    },
+    {
+      "plc_tag": "Q_Slot6Occupied",
+      "plant_signal": "status.slot_6_occupied",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX4.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "6 號儲位實體占用回饋鏡像，HMI 虛擬狀態輸出"
+    }
+  ]
+}

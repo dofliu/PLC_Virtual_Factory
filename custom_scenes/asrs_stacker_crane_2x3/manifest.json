@@ -1,0 +1,498 @@
+{
+  "scene_name": "CELL-AI · 全自動立體倉儲堆垛機工作站",
+  "description": "雙軸伺服堆垛機搭配伸縮貨叉、雙向輸送台與兩層三列鋼構料架，依序完成六個儲位的自動入庫、滿架待機及一鍵逆序清空出庫。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1221 DI8",
+      "role": "di",
+      "label": "六格儲位占用與安全煞車回饋"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "水平位置與垂直高度類比編碼器回饋"
+    }
+  ],
+  "faults": [
+    {
+      "id": "servo_overload",
+      "label": "堆垛機伺服過載",
+      "description": "伺服驅動器輸出過載故障訊號，撤銷所有運動許可並鎖存警報 102。",
+      "category": "electrical"
+    },
+    {
+      "id": "lift_jam",
+      "label": "升降機構卡阻",
+      "description": "垂直升降機構發生機械卡阻，停止升降及移載並觸發警報 103。",
+      "category": "mechanical"
+    },
+    {
+      "id": "fork_not_retracted",
+      "label": "貨叉未完全縮回",
+      "description": "貨叉縮回原點訊號消失，啟動或移載期間觸發互鎖警報 104；縮回步驟逾時則觸發 204 或 208。",
+      "category": "mechanical"
+    },
+    {
+      "id": "fork_limit_conflict",
+      "label": "貨叉極限訊號衝突",
+      "description": "貨叉伸出與縮回極限同時有效，持續 50 ms 觸發警報 105；移載期間可能優先觸發 104。",
+      "category": "sensor"
+    },
+    {
+      "id": "x_encoder_fault",
+      "label": "水平編碼器異常",
+      "description": "水平位置編碼器通道診斷無效，停止定位並觸發警報 106。",
+      "category": "sensor"
+    },
+    {
+      "id": "z_encoder_fault",
+      "label": "升降編碼器異常",
+      "description": "垂直高度編碼器通道診斷無效，停止定位並觸發警報 106。",
+      "category": "sensor"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (初始待機)",
+    "5": "CHECK_HOME (確認貨叉與雙軸原點)",
+    "10": "WAIT_BOX (等待入庫料箱)",
+    "15": "PICK_EXTEND (取料貨叉伸出)",
+    "20": "PICK_LIFT (取料抬升 60 mm)",
+    "25": "PICK_RETRACT (帶料貨叉縮回)",
+    "30": "MOVE_TO_DEST (帶料雙軸定位)",
+    "35": "PLACE_EXTEND (放料貨叉伸出)",
+    "40": "PLACE_LOWER (下降卸料)",
+    "45": "PLACE_RETRACT (空貨叉縮回與庫存確認)",
+    "50": "RETURN_HOME (返回入庫原點)",
+    "60": "RACK_FULL (六格滿架待機)",
+    "65": "CLEAR_PREPARE (清空出庫準備)",
+    "70": "CLEAR_MOVE (前往逆序取料儲位)",
+    "75": "CLEAR_DISCHARGE (輸送台反轉出庫)",
+    "80": "CLEAR_FINISH (清空完成與原點確認)",
+    "90": "ALARM (異常警報)",
+    "999": "UNKNOWN (未知狀態)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "101": "急停回路斷開 (E-Stop)",
+    "102": "堆垛機伺服過載",
+    "103": "垂直升降機構卡阻",
+    "104": "貨叉未完全縮回，禁止移載",
+    "105": "貨叉伸出與縮回極限訊號衝突",
+    "106": "水平或垂直編碼器診斷異常",
+    "107": "水平或垂直位置超出機械範圍",
+    "108": "伺服驅動器就緒逾時",
+    "109": "安全回路未就緒",
+    "110": "實體儲位與庫存資料不一致",
+    "111": "空載動作期間貨叉異常有料",
+    "112": "搬運期間料箱遺失",
+    "113": "取放升降期間貨叉未完全伸出",
+    "114": "取放升降超出允許位置範圍",
+    "115": "升降煞車就緒逾時",
+    "116": "目標儲位編號無效",
+    "117": "堆垛機未位於入庫原點",
+    "118": "入庫目標儲位已被占用",
+    "119": "來源取料位置偏移",
+    "120": "來源料箱未就緒",
+    "121": "目的地不可接收料箱",
+    "122": "目的地放料位置偏移",
+    "123": "卸料後貨叉仍有負載",
+    "124": "目的地料箱感測訊號遺失",
+    "125": "滿架待機期間儲位異常變更",
+    "126": "清空請求狀態異常",
+    "127": "清空目標儲位無料",
+    "128": "清空期間出庫輸送台被占用",
+    "201": "初始返回原點逾時",
+    "202": "取料貨叉伸出逾時",
+    "203": "取料升降或負載確認逾時",
+    "204": "取料貨叉縮回或來源清空逾時",
+    "205": "目的地伺服定位逾時",
+    "206": "放料貨叉伸出逾時",
+    "207": "放料下降或卸料確認逾時",
+    "208": "放料貨叉縮回或庫存確認逾時",
+    "209": "入庫循環返回原點逾時",
+    "210": "清空取料位置定位逾時",
+    "211": "出庫輸送逾時",
+    "212": "清空完成原點確認逾時",
+    "999": "未知狀態"
+  },
+  "hud_metrics": [
+    {
+      "label": "目前庫存",
+      "key": "Q_StoredCount",
+      "source": "plc",
+      "unit": "箱",
+      "sub": "總容量 6 箱"
+    },
+    {
+      "label": "儲位使用率",
+      "key": "rack_utilization",
+      "source": "custom",
+      "unit": "%",
+      "sub": "實體占用儲位數 ÷ 6 × 100"
+    },
+    {
+      "label": "目標儲位",
+      "key": "Q_TargetSlot",
+      "source": "plc",
+      "unit": "號",
+      "sub": "入庫 1→6／清空 6→1"
+    },
+    {
+      "label": "水平位置",
+      "key": "I_XPosition_mm",
+      "source": "plc",
+      "unit": "mm",
+      "sub": "X 軸編碼器回饋"
+    },
+    {
+      "label": "升降高度",
+      "key": "I_ZHeight_mm",
+      "source": "plc",
+      "unit": "mm",
+      "sub": "Z 軸編碼器回饋"
+    },
+    {
+      "label": "水平目標",
+      "key": "Q_XTarget_mm",
+      "source": "plc",
+      "unit": "mm",
+      "sub": "X 軸定位命令"
+    },
+    {
+      "label": "升降目標",
+      "key": "Q_ZTarget_mm",
+      "source": "plc",
+      "unit": "mm",
+      "sub": "Z 軸定位命令"
+    },
+    {
+      "label": "累計入庫",
+      "key": "Q_CycleCount",
+      "source": "plc",
+      "unit": "箱",
+      "sub": "完成入庫並返回原點"
+    },
+    {
+      "label": "累計出庫",
+      "key": "Q_ClearCount",
+      "source": "plc",
+      "unit": "箱",
+      "sub": "已確認離開輸送台"
+    },
+    {
+      "label": "運行狀態",
+      "key": "Q_StateNo",
+      "source": "plc",
+      "unit": "",
+      "sub": "堆垛機狀態機步序"
+    },
+    {
+      "label": "警報代碼",
+      "key": "Q_AlarmCode",
+      "source": "plc",
+      "unit": "",
+      "sub": "0 表示正常"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充入庫料箱",
+      "style": "metal"
+    },
+    {
+      "action": "clear_rack",
+      "label": "一鍵清空料架",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "operator_panel",
+      "label": "工作站操作控制盤",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.55,
+        0.85,
+        0.75
+      ],
+      "highlightRadius": 0.25,
+      "tags": [
+        "I_StartPB",
+        "I_StopOk",
+        "I_ResetPB",
+        "I_EStopOk",
+        "I_ClearRackPB",
+        "Q_AutoRunning",
+        "Q_ClearActive",
+        "Q_AlarmActive",
+        "Q_AlarmCode",
+        "Q_StateNo"
+      ],
+      "internals": [
+        "state",
+        "savedState",
+        "runLatch",
+        "paused",
+        "clearMode",
+        "clearRequest",
+        "alarmActive"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.0",
+        "DI.1",
+        "DI.2",
+        "DI.3",
+        "DI.4"
+      ],
+      "description": "提供啟動、停止、復歸、急停及清空操作；清空按鈕產生 I_ClearRackPB 上升沿，僅在滿架待機且安全條件成立時啟動逆序出庫，不直接修改庫存。"
+    },
+    {
+      "id": "signal_tower",
+      "label": "三色警示燈塔與蜂鳴器",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.55,
+        1.28,
+        0.75
+      ],
+      "highlightRadius": 0.15,
+      "tags": [
+        "Q_TowerGreen",
+        "Q_TowerYellow",
+        "Q_TowerRed",
+        "Q_Buzzer",
+        "Q_AlarmActive"
+      ],
+      "internals": [
+        "blink",
+        "paused",
+        "clearMode",
+        "alarmActive"
+      ],
+      "timers": [
+        "tBlink"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DQ.1",
+        "DQ.2",
+        "DQ.3"
+      ],
+      "description": "自動入庫綠燈常亮，清空時綠燈閃爍且黃燈常亮，滿架與初始待機黃燈常亮，暫停黃燈閃爍，警報時紅燈常亮並間歇鳴響。"
+    },
+    {
+      "id": "infeed_conveyor",
+      "label": "左側雙向入出庫輸送台",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.25,
+        0.1,
+        -0.35
+      ],
+      "highlightRadius": 0.32,
+      "tags": [
+        "Q_InfeedConveyor",
+        "Q_OutfeedConveyor",
+        "I_InfeedPE",
+        "I_OutfeedReady",
+        "Q_ClearActive"
+      ],
+      "internals": [
+        "cmdInfeed",
+        "cmdOutfeed",
+        "atHome",
+        "clearMode",
+        "destinationReady"
+      ],
+      "timers": [
+        "tBoxStable",
+        "tDischargeStable",
+        "tDischargeTimeout"
+      ],
+      "ledIds": [
+        "DQ.4",
+        "DQ.5",
+        "DI.5",
+        "DI.12"
+      ],
+      "description": "入庫取放基準為 X=0、Z=100 mm；正常模式正轉送入料箱，清空模式反轉排出料箱，正反轉命令互斥。"
+    },
+    {
+      "id": "infeed_photoelectric",
+      "label": "入庫台光電感測器",
+      "category": "sensor",
+      "worldAnchor": [
+        0.0,
+        0.16,
+        -0.35
+      ],
+      "highlightRadius": 0.09,
+      "tags": [
+        "I_InfeedPE"
+      ],
+      "internals": [
+        "sourceReady",
+        "sourceReleased",
+        "destinationReceived"
+      ],
+      "timers": [
+        "tBoxStable",
+        "tDischargeStable"
+      ],
+      "ledIds": [
+        "DI.5"
+      ],
+      "description": "偵測取放位置的料箱到位與離開，作為入庫停止、取料清空、出庫接收及排料完成的實體回饋。"
+    },
+    {
+      "id": "outfeed_ready_sensor",
+      "label": "出庫下游接收確認",
+      "category": "sensor",
+      "worldAnchor": [
+        -0.6,
+        0.15,
+        -0.35
+      ],
+      "highlightRadius": 0.1,
+      "tags": [
+        "I_OutfeedReady",
+        "Q_OutfeedConveyor"
+      ],
+      "internals": [
+        "destinationReady",
+        "clearMode"
+      ],
+      "timers": [
+        "tClearPrepareStable",
+        "tDischargeTimeout"
+      ],
+      "ledIds": [
+        "DI.12",
+        "DQ.5"
+      ],
+      "description": "確認下游可接收出庫料箱，未就緒時禁止反轉排料。"
+    },
+    {
+      "id": "stacker_servo_drive",
+      "label": "堆垛機雙軸伺服驅動器",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.32,
+        0.28
+      ],
+      "highlightRadius": 0.23,
+      "tags": [
+        "Q_ServoEnable",
+        "I_ServoReady",
+        "I_ServoOverload",
+        "I_AxisStandstill",
+        "Q_XMoveEnable",
+        "Q_ZMoveEnable"
+      ],
+      "internals": [
+        "safetyOK",
+        "motionPermit",
+        "processEnable",
+        "cmdServo",
+        "travelState",
+        "transferState"
+      ],
+      "timers": [
+        "tServoReadyTimeout",
+        "tHomeStable",
+        "tHomeTimeout",
+        "tReturnStable",
+        "tReturnTimeout"
+      ],
+      "ledIds": [
+        "DQ.6",
+        "DQ.7",
+        "DQ.8",
+        "DI.9",
+        "DI.10",
+        "DI.13"
+      ],
+      "description": "管理堆垛機雙軸伺服使能、驅動器就緒、過載與靜止回饋；異常或停止時撤銷運動命令。"
+    },
+    {
+      "id": "x_travel_axis",
+      "label": "X 軸水平穿梭滑台與軌道",
+      "category": "actuator",
+      "worldAnchor": [
+        0.6,
+        0.045,
+        0.0
+      ],
+      "highlightRadius": 0.3,
+      "tags": [
+        "Q_XMoveEnable",
+        "Q_XTarget_mm",
+        "I_XPosition_mm",
+        "I_XEncoderValid",
+        "I_AxisStandstill",
+        "I_ForkHome"
+      ],
+      "internals": [
+        "requestedX",
+        "atHomeX",
+        "atSourceX",
+        "atDestX",
+        "forkRetracted",
+        "cmdXMove"
+      ],
+      "timers": [
+        "tMoveDestStable",
+        "tMoveDestTimeout",
+        "tClearMoveStable",
+        "tClearMoveTimeout",
+        "tClearFinishStable",
+        "tClearFinishTimeout"
+      ],
+      "ledIds": [
+        "DQ.7",
+        "AI.0",
+        "DI.6",
+        "DI.13"
+      ],
+      "description": "沿水平軌道定位至入庫台 0 mm 或料架各列 400、800、1200 mm，定位容差 ±3 mm，貨叉未完全縮回時禁止水平移動。"
+    },
+    {
+      "id": "x_position_encoder",
+      "label": "X 軸水平類比編碼器",
+      "category": "sensor",
+      "worldAnchor": [
+        0.0,
+        0.075,
+        0.12
+      ],
+      "highlightRadius": 0.1,
+      "tags": [
+        "I_XPosition_mm",
+        "I_XEncoderValid"
+      ],
+      "internals": [
+        "encoderOK",
+        "positionRangeOK",
+        "xTolerance"
+      ],
+      "timers": [],
+      "ledIds": [
+        "AI.0"
+      ],
+      "description": "SM 1231 AI4 通道 0 提供水平位置原始量，經工程單位換算為 REAL 毫米值，並由通道診斷提供有效性。"
+    }
+  ],
+  "scene_id": "asrs_stacker_crane_2x3",
+  "created_by": "openai:gpt-6.3-astra"
+}

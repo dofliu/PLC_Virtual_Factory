@@ -1,0 +1,455 @@
+{
+  "scene_name": "CELL-AI · 雙工位液壓熱壓成型沖床工作站",
+  "description": "雙工位金屬胚料同步進料，經安全光柵與獨立安全系統確認後，由雙導柱液壓上模於180°C進行熱壓成型及1.5秒保壓，卸壓開模後同步頂出兩件成品至右側滑槽。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1221 DI8",
+      "role": "di",
+      "label": "雙工位胚料定位、滑槽及液壓狀態回饋"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "液壓壓力與模具溫度類比回饋"
+    }
+  ],
+  "faults": [
+    {
+      "id": "light_curtain_blocked",
+      "label": "安全光柵遮斷",
+      "description": "安全光柵偵測到遮擋，獨立安全系統執行安全停止，PLC鎖存警報102。",
+      "category": "sensor"
+    },
+    {
+      "id": "safety_not_ready",
+      "label": "獨立安全系統未就緒",
+      "description": "安全控制系統未提供就緒回饋，警報103。",
+      "category": "electrical"
+    },
+    {
+      "id": "pump_overload",
+      "label": "液壓泵過載",
+      "description": "液壓泵過載保護器跳脫，常閉回饋斷開，警報104。",
+      "category": "electrical"
+    },
+    {
+      "id": "heater_overtemp",
+      "label": "加熱器獨立超溫跳脫",
+      "description": "獨立模具超溫保護器切斷加熱並斷開常閉回饋，警報105。",
+      "category": "electrical"
+    },
+    {
+      "id": "hydraulic_safety_fault",
+      "label": "液壓安全回路異常",
+      "description": "液壓安全閥組或安全監控回路未提供正常回饋，警報106。",
+      "category": "electrical"
+    },
+    {
+      "id": "analog_signal_fault",
+      "label": "類比訊號異常",
+      "description": "類比模組診斷異常，或壓力、溫度超出程式有效量測範圍，警報107。",
+      "category": "sensor"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "5": "PREHEAT (模具預熱／等待雙胚料)",
+    "10": "FEED_EXTEND (雙工位進料伸出)",
+    "15": "FEED_RETRACT (進料氣缸縮回)",
+    "20": "SAFETY_CHECK (安全光柵與胚料定位確認)",
+    "25": "PRESS_DOWN (液壓上模下壓)",
+    "30": "PRESS_BUILD (液壓建壓與穩定確認)",
+    "35": "PRESS_HOLD (熱壓成型保壓1.5秒)",
+    "40": "PRESS_RELEASE (液壓卸壓)",
+    "45": "PRESS_UP (上模回升開模)",
+    "50": "EJECT_EXTEND (雙成品同步頂出)",
+    "55": "EJECT_RETRACT (頂出氣缸復位)",
+    "60": "CYCLE_COMPLETE (循環完成與生產計數)",
+    "90": "ALARM (異常警報鎖存)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "101": "緊急停止觸發 (E-Stop)",
+    "102": "安全光柵遮斷",
+    "103": "獨立安全控制系統未就緒",
+    "104": "液壓泵過載",
+    "105": "獨立模具超溫保護觸發",
+    "106": "液壓安全回路異常",
+    "107": "類比模組或感測訊號異常",
+    "108": "模具溫度超過上限（≥195°C）",
+    "109": "液壓壓力超過上限（≥130 bar）",
+    "110": "氣缸或上模位置訊號矛盾",
+    "111": "液壓泵啟動逾時（3秒）",
+    "112": "模具預熱逾時（600秒）",
+    "201": "進料氣缸伸出逾時（2秒）",
+    "202": "進料氣缸縮回逾時（2秒）",
+    "203": "雙工位胚料未正確定位",
+    "204": "進料過程互鎖條件失效",
+    "205": "下壓期間胚料定位訊號消失",
+    "206": "下壓前機構位置異常",
+    "301": "液壓上模下壓逾時（2秒）",
+    "302": "液壓建壓逾時（2秒）",
+    "303": "液壓卸壓逾時（2秒）",
+    "304": "液壓上模回升逾時（2秒）",
+    "305": "下壓、建壓或保壓互鎖失效",
+    "306": "成型期間模具溫度超出允許範圍（175～185°C）",
+    "307": "保壓期間下死點訊號異常",
+    "308": "保壓期間壓力超出允許範圍（95～110 bar）",
+    "309": "建壓期間下死點訊號消失",
+    "310": "卸壓或回升期間互鎖失效",
+    "311": "回升期間壓力異常（>5 bar）",
+    "401": "頂出氣缸伸出逾時（2秒）",
+    "402": "頂出氣缸縮回逾時（2秒）",
+    "403": "右側成品滑槽堵塞（5秒）",
+    "404": "頂出機構互鎖失效",
+    "501": "完整生產循環逾時（10秒）",
+    "502": "啟動時設備未在安全原點",
+    "503": "預熱等待期間原點訊號異常",
+    "504": "循環結束時設備未在安全原點",
+    "999": "非法狀態或狀態機異常"
+  },
+  "hud_metrics": [
+    {
+      "label": "模具溫度",
+      "key": "I_MoldTemperature",
+      "source": "plc",
+      "unit": "°C",
+      "sub": "目標180°C｜遲滯控制178～182°C"
+    },
+    {
+      "label": "液壓壓力",
+      "key": "I_HydraulicPressure",
+      "source": "plc",
+      "unit": "bar",
+      "sub": "建壓目標100 bar｜保壓95～110 bar"
+    },
+    {
+      "label": "完成循環",
+      "key": "Q_CycleCount",
+      "source": "plc",
+      "unit": "次",
+      "sub": "雙工位完整生產循環"
+    },
+    {
+      "label": "累計成品",
+      "key": "Q_ProductCount",
+      "source": "plc",
+      "unit": "件",
+      "sub": "每次完整循環產出2件"
+    },
+    {
+      "label": "自動運轉",
+      "key": "Q_AutoRunning",
+      "source": "plc",
+      "unit": "",
+      "sub": "自動運轉與製程許可"
+    },
+    {
+      "label": "模具加熱",
+      "key": "Q_Heating",
+      "source": "plc",
+      "unit": "",
+      "sub": "加熱器製程請求狀態"
+    },
+    {
+      "label": "溫度就緒",
+      "key": "Q_TemperatureReady",
+      "source": "plc",
+      "unit": "",
+      "sub": "178～182°C連續穩定200 ms"
+    },
+    {
+      "label": "壓力就緒",
+      "key": "Q_PressureReady",
+      "source": "plc",
+      "unit": "",
+      "sub": "有效壓力100～110 bar"
+    },
+    {
+      "label": "安全光柵",
+      "key": "I_LightCurtainOk",
+      "source": "plc",
+      "unit": "",
+      "sub": "獨立安全系統光柵狀態回饋"
+    },
+    {
+      "label": "安全系統就緒",
+      "key": "I_SafetyReady",
+      "source": "plc",
+      "unit": "",
+      "sub": "獨立安全控制系統回饋"
+    },
+    {
+      "label": "液壓泵運轉",
+      "key": "I_PumpRunning",
+      "source": "plc",
+      "unit": "",
+      "sub": "實際泵浦運轉回饋"
+    },
+    {
+      "label": "目前警報",
+      "key": "Q_AlarmCode",
+      "source": "plc",
+      "unit": "",
+      "sub": "首發警報碼｜0代表正常"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充雙工位金屬胚料",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空右側成品滑槽",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "operator_panel",
+      "label": "主操作控制盤",
+      "category": "sensor",
+      "worldAnchor": [
+        -1.85,
+        1.25,
+        1.55
+      ],
+      "highlightRadius": 0.42,
+      "tags": [
+        "I_StartPB",
+        "I_StopOk",
+        "I_ResetPB",
+        "I_EStopOk",
+        "Q_AutoRunning",
+        "Q_AlarmActive",
+        "Q_AlarmCode"
+      ],
+      "internals": [
+        "state",
+        "autoRun",
+        "startArmed",
+        "resetPermitted",
+        "alarmActive",
+        "AlarmCode"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.0",
+        "DI.1",
+        "DI.2",
+        "DI.3"
+      ],
+      "description": "提供啟動、停止、製程警報復歸及急停狀態監視；安全復歸由獨立安全系統執行，安全遮斷後不得自動重新啟動。"
+    },
+    {
+      "id": "signal_tower",
+      "label": "三色燈塔與蜂鳴器",
+      "category": "actuator",
+      "worldAnchor": [
+        -1.85,
+        2.45,
+        1.55
+      ],
+      "highlightRadius": 0.25,
+      "tags": [
+        "Q_TowerGreen",
+        "Q_TowerYellow",
+        "Q_TowerRed",
+        "Q_Buzzer"
+      ],
+      "internals": [
+        "state",
+        "blink",
+        "alarmActive"
+      ],
+      "timers": [
+        "T_Blink"
+      ],
+      "ledIds": [],
+      "description": "綠燈表示自動生產，黃燈常亮表示待機，黃燈閃爍表示預熱或等待胚料，紅燈及間歇蜂鳴表示警報；目前採數位孿生虛擬輸出，實體燈塔需另配置輸出硬體。"
+    },
+    {
+      "id": "safety_light_curtain",
+      "label": "前方安全光柵",
+      "category": "sensor",
+      "worldAnchor": [
+        0.0,
+        1.35,
+        1.12
+      ],
+      "highlightRadius": 0.95,
+      "tags": [
+        "I_LightCurtainOk",
+        "I_EStopOk",
+        "I_SafetyReady"
+      ],
+      "internals": [
+        "safetyOk",
+        "motionPermit",
+        "pressInterlock"
+      ],
+      "timers": [
+        "T_SafetyConfirm"
+      ],
+      "ledIds": [
+        "DI.3",
+        "DI.4",
+        "DI.5"
+      ],
+      "description": "監視前方作業區安全光柵狀態；遮斷時由獨立安全控制系統執行安全停止，標準PLC僅監視回饋、撤銷製程請求並鎖存警報102。"
+    },
+    {
+      "id": "independent_safety_controller",
+      "label": "獨立安全控制與液壓保護系統",
+      "category": "sensor",
+      "worldAnchor": [
+        -2.25,
+        1.45,
+        -0.75
+      ],
+      "highlightRadius": 0.48,
+      "tags": [
+        "I_EStopOk",
+        "I_LightCurtainOk",
+        "I_SafetyReady",
+        "I_HydraulicSafe",
+        "I_HeaterOvertempOk"
+      ],
+      "internals": [
+        "safetyOk",
+        "motionPermit",
+        "resetPermitted",
+        "homeReady"
+      ],
+      "timers": [
+        "T_SafetyConfirm"
+      ],
+      "ledIds": [
+        "DI.3",
+        "DI.4",
+        "DI.5",
+        "DI.7",
+        "DI.20"
+      ],
+      "description": "代表機架外獨立安全繼電器或經驗證的安全控制系統；急停、光柵、液壓安全停止、上模防墜、超溫切斷及安全復歸不得由標準CPU與一般DI單獨承擔。"
+    },
+    {
+      "id": "blank_bin_a",
+      "label": "A工位金屬胚料供料區",
+      "category": "bin",
+      "worldAnchor": [
+        -0.46,
+        0.92,
+        1.85
+      ],
+      "highlightRadius": 0.36,
+      "tags": [
+        "I_BlankReadyA"
+      ],
+      "internals": [
+        "blanksReady"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.14"
+      ],
+      "description": "存放A工位待加工金屬胚料，提供進料前有料回饋。"
+    },
+    {
+      "id": "blank_bin_b",
+      "label": "B工位金屬胚料供料區",
+      "category": "bin",
+      "worldAnchor": [
+        0.46,
+        0.92,
+        1.85
+      ],
+      "highlightRadius": 0.36,
+      "tags": [
+        "I_BlankReadyB"
+      ],
+      "internals": [
+        "blanksReady"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.15"
+      ],
+      "description": "存放B工位待加工金屬胚料，兩工位均備料完成後才允許同步進料。"
+    },
+    {
+      "id": "feed_cylinder",
+      "label": "前方雙工位同步進料氣缸",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.97,
+        2.35
+      ],
+      "highlightRadius": 0.52,
+      "tags": [
+        "Q_FeedExtend",
+        "Q_FeedRetract",
+        "I_FeedHome",
+        "I_FeedExtended"
+      ],
+      "internals": [
+        "state",
+        "feedInterlock",
+        "blanksReady",
+        "motionPermit"
+      ],
+      "timers": [
+        "T_FeedExtendTimeout",
+        "T_FeedRetractTimeout"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DQ.1",
+        "DI.8",
+        "DI.9"
+      ],
+      "description": "以前方共用推料板同步將兩件金屬胚料送入下模，伸出及縮回均採實際位置回饋，動作逾時為2秒。"
+    },
+    {
+      "id": "lower_mold_a",
+      "label": "A工位下模與胚料定位感測器",
+      "category": "sensor",
+      "worldAnchor": [
+        -0.46,
+        0.98,
+        0.0
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "I_BlankSeatedA",
+        "I_BlankReadyA"
+      ],
+      "internals": [
+        "blanksSeated",
+        "blanksReady"
+      ],
+      "timers": [
+        "T_SeatTimeout",
+        "T_SafetyConfirm"
+      ],
+      "ledIds": [
+        "DI.14",
+        "DI.16"
+      ],
+      "description": "確認A工位胚料已正確置入下模，並監視成品頂出後是否離模。"
+    }
+  ],
+  "scene_id": "dual_station_hydraulic_hot_press",
+  "created_by": "openai:gpt-6.3-astra"
+}

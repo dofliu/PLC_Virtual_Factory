@@ -1,0 +1,246 @@
+{
+  "scene_id": "hot_press_forming_workstation",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕 (NC，未按=TRUE)"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停 (NC，正常=TRUE)"
+    },
+    {
+      "plc_tag": "I_LightCurtain",
+      "plant_signal": "fault.light_curtain_break",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "NC",
+      "invert": true,
+      "description": "安全光柵 (NC，無遮斷=TRUE)"
+    },
+    {
+      "plc_tag": "I_PumpOverload",
+      "plant_signal": "fault.pump_overload",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "NC",
+      "invert": true,
+      "description": "液壓泵過載跳脫 (NC，正常=TRUE)"
+    },
+    {
+      "plc_tag": "I_FeedHome",
+      "plant_signal": "sensor.feed_home",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "進料缸後限位"
+    },
+    {
+      "plc_tag": "I_FeedEnd",
+      "plant_signal": "sensor.feed_end",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "進料缸前限位"
+    },
+    {
+      "plc_tag": "I_PressUpLS",
+      "plant_signal": "sensor.press_up_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "上模上限位"
+    },
+    {
+      "plc_tag": "I_PressDownLS",
+      "plant_signal": "sensor.press_down_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "上模下限位"
+    },
+    {
+      "plc_tag": "I_EjectHome",
+      "plant_signal": "sensor.eject_home",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "頂出缸後限位"
+    },
+    {
+      "plc_tag": "I_EjectEnd",
+      "plant_signal": "sensor.eject_end",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "頂出缸前限位"
+    },
+    {
+      "plc_tag": "I_OilPressure",
+      "plant_signal": "sensor.oil_pressure",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "液壓油壓 (bar)"
+    },
+    {
+      "plc_tag": "I_DieTemp",
+      "plant_signal": "sensor.die_temp",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW66",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "模具溫度 (°C)"
+    },
+    {
+      "plc_tag": "Q_FeedFwd",
+      "plant_signal": "actuator.feed_fwd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "進料缸前進"
+    },
+    {
+      "plc_tag": "Q_PressDown",
+      "plant_signal": "actuator.press_down",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "上模下壓"
+    },
+    {
+      "plc_tag": "Q_PressUp",
+      "plant_signal": "actuator.press_up",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "上模回升"
+    },
+    {
+      "plc_tag": "Q_EjectFwd",
+      "plant_signal": "actuator.eject_fwd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "頂出缸前進"
+    },
+    {
+      "plc_tag": "Q_Heater",
+      "plant_signal": "actuator.heater",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "模具加熱器"
+    },
+    {
+      "plc_tag": "Q_PumpRun",
+      "plant_signal": "actuator.pump_run",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "液壓泵運轉"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔綠燈 (運轉中)"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔黃燈 (待機/預熱中)"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔紅燈 (警報)"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "蜂鳴器"
+    }
+  ]
+}

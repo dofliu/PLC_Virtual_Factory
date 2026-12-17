@@ -1,0 +1,176 @@
+{
+  "scene_id": "conveyor_sorting",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕（常開 NO：按下=TRUE）"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕（常閉 NC：未按=TRUE，按下/斷線=FALSE）"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報復歸按鈕（常開 NO：上升緣清除警報）"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停安全迴路（常閉 NC：正常=TRUE，急停鎖住=FALSE）"
+    },
+    {
+      "plc_tag": "I_MotorOlOk",
+      "plant_signal": "fault.motor_overload",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "NC",
+      "invert": true,
+      "description": "主輸送帶馬達過載保護（常閉 NC：正常=TRUE，過載跳脫=FALSE）"
+    },
+    {
+      "plc_tag": "I_EntryPE",
+      "plant_signal": "sensor.entry_pe",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "進料光電感測器（x=0.45m，遮斷=TRUE）"
+    },
+    {
+      "plc_tag": "I_SortPE",
+      "plant_signal": "sensor.sort_pe",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "分揀區到位光電感測器（x=2.00m，遮斷=TRUE）"
+    },
+    {
+      "plc_tag": "I_MetalSens",
+      "plant_signal": "sensor.metal_sensor",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "電感式金屬種類感測器（x=1.75m，金屬件=TRUE）"
+    },
+    {
+      "plc_tag": "I_ExitPE",
+      "plant_signal": "sensor.exit_pe",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "出料端光電感測器（x=3.55m，遮斷=TRUE）"
+    },
+    {
+      "plc_tag": "I_PusherRetLS",
+      "plant_signal": "actuator.pusher_retracted_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "分揀氣缸後極限開關（縮回到位=TRUE）"
+    },
+    {
+      "plc_tag": "I_PusherExtLS",
+      "plant_signal": "actuator.pusher_extended_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "分揀氣缸前極限開關（伸出到位=TRUE）"
+    },
+    {
+      "plc_tag": "Q_BeltMotor",
+      "plant_signal": "actuator.belt_motor_cmd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "主輸送帶馬達接觸器（TRUE=運轉）"
+    },
+    {
+      "plc_tag": "Q_PusherExtend",
+      "plant_signal": "actuator.pusher_extend_cmd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "分揀氣缸電磁閥（TRUE=伸出推料，FALSE=縮回）"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 紅燈"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "三色燈塔 — 蜂鳴器"
+    }
+  ]
+}

@@ -1,0 +1,235 @@
+import React, { useRef, useState } from 'react';
+import { SceneState } from '../types/sceneState';
+import { getDeviceById } from '../config/deviceBindings';
+import { PLCRackMonitor } from './PLCRackMonitor';
+import { WatchTable } from './WatchTable';
+import { LiveSTView } from './LiveSTView';
+
+export type WorkbenchTab = 'rack' | 'watch' | 'livest' | 'json';
+
+interface BottomWorkbenchProps {
+  state: SceneState | null;
+  open: boolean;
+  selectedDeviceId: string | null;
+  selectedTag: string | null;
+  onSelectDevice: (deviceId: string | null, tag?: string | null) => void;
+  onFocusSelectedDevice: () => void;
+  onToggleOpen: () => void;
+  onReloaded: () => void;
+}
+
+export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
+  state,
+  open,
+  selectedDeviceId,
+  selectedTag,
+  onSelectDevice,
+  onFocusSelectedDevice,
+  onToggleOpen,
+  onReloaded,
+}) => {
+  const [tab, setTab] = useState<WorkbenchTab>('rack');
+  const [height, setHeight] = useState(268);
+  const draggingRef = useRef(false);
+  const startYRef = useRef(0);
+  const startHRef = useRef(268);
+
+  const selectedDevice = getDeviceById(selectedDeviceId);
+
+  const lookupVal = (name: string): { display: string; isBool: boolean; boolVal: boolean } => {
+    if (!state) return { display: '—', isBool: false, boolVal: false };
+    const { inputs, outputs, internals, enum_labels } = state.plc;
+    const raw =
+      name in inputs ? inputs[name] : name in outputs ? outputs[name] : internals[name];
+    if (raw === undefined) return { display: '—', isBool: false, boolVal: false };
+    const enumLbl = enum_labels?.[name];
+    if (enumLbl) return { display: enumLbl.split('#').pop() || String(raw), isBool: false, boolVal: false };
+    if (typeof raw === 'boolean') return { display: raw ? 'TRUE' : 'FALSE', isBool: true, boolVal: raw };
+    return { display: String(raw), isBool: false, boolVal: false };
+  };
+
+  const onResizeMouseDown = (e: React.MouseEvent) => {
+    draggingRef.current = true;
+    startYRef.current = e.clientY;
+    startHRef.current = height;
+
+    const onMove = (ev: MouseEvent) => {
+      if (!draggingRef.current) return;
+      const dy = startYRef.current - ev.clientY;
+      setHeight(Math.max(175, Math.min(480, startHRef.current + dy)));
+    };
+    const onUp = () => {
+      draggingRef.current = false;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  return (
+    <section
+      className={`bottom-workbench ${open ? 'open' : 'collapsed'}`}
+      style={{ height: open ? `${height}px` : '34px' }}
+    >
+      {open && (
+        <div
+          className="wb-resize-handle"
+          onMouseDown={onResizeMouseDown}
+          title="拖曳調整監控區高度"
+        />
+      )}
+
+      <div className="wb-header">
+        <div className="wb-tabs">
+          <button
+            className={`wb-tab ${tab === 'rack' && open ? 'active' : ''}`}
+            onClick={() => {
+              setTab('rack');
+              if (!open) onToggleOpen();
+            }}
+          >
+            PLC 控制櫃 &amp; 模組燈號
+          </button>
+          <button
+            className={`wb-tab ${tab === 'watch' && open ? 'active' : ''}`}
+            onClick={() => {
+              setTab('watch');
+              if (!open) onToggleOpen();
+            }}
+          >
+            變數與計時器監控表
+          </button>
+          <button
+            className={`wb-tab ${tab === 'livest' && open ? 'active' : ''}`}
+            onClick={() => {
+              setTab('livest');
+              if (!open) onToggleOpen();
+            }}
+          >
+            ST 即時線上監控
+          </button>
+          <button
+            className={`wb-tab ${tab === 'json' && open ? 'active' : ''}`}
+            onClick={() => {
+              setTab('json');
+              if (!open) onToggleOpen();
+            }}
+          >
+            標準 JSON 狀態
+          </button>
+        </div>
+
+        <div className="wb-right">
+          <span className="wb-meta">
+            PLC_ST_Auto · {state?.sim.adapter_mode === 'http' ? 'HTTP' : 'Direct'} · Scan{' '}
+            {state?.sim.scan_ms ?? 10}ms
+          </span>
+          <button className="wb-collapse-btn" onClick={onToggleOpen}>
+            {open ? '收合面板 ▾' : '展開 PLC 監控台 ▴'}
+          </button>
+        </div>
+      </div>
+
+      {/* Live Bidirectional Device Inspector Strip (appears when any 3D/2D device or PLC point is selected) */}
+      {open && selectedDevice && (
+        <div className="inspector-strip">
+          <div className="insp-left">
+            <span className="insp-badge">已選取設備</span>
+            <strong className="insp-name">{selectedDevice.label}</strong>
+            <div className="insp-chips">
+              {selectedDevice.tags.map((tag) => {
+                const info = lookupVal(tag);
+                return (
+                  <span
+                    key={tag}
+                    className={`insp-chip ${info.isBool ? (info.boolVal ? 'on' : 'off') : 'num'} ${selectedTag === tag ? 'focus' : ''}`}
+                  >
+                    <span className="ic-k">{tag}</span>
+                    <span className="ic-v">{info.display}</span>
+                  </span>
+                );
+              })}
+              {selectedDevice.internals.slice(0, 3).map((v) => {
+                const info = lookupVal(v);
+                return (
+                  <span key={v} className="insp-chip var">
+                    <span className="ic-k">{v}</span>
+                    <span className="ic-v">{info.display}</span>
+                  </span>
+                );
+              })}
+              {selectedDevice.timers.map((tn) => {
+                const t = state?.plc.timers.find((x) => x.name === tn);
+                if (!t) return null;
+                return (
+                  <span key={tn} className={`insp-chip tmr ${t.in_sig ? 'on' : ''}`}>
+                    <span className="ic-k">{tn}</span>
+                    <span className="ic-v">
+                      {t.et_ms}/{t.pt_ms}ms
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="insp-actions">
+            <button className="insp-btn" onClick={onFocusSelectedDevice}>
+              鏡頭對焦
+            </button>
+            <button className="insp-btn ghost" onClick={() => onSelectDevice(null, null)}>
+              清除
+            </button>
+          </div>
+        </div>
+      )}
+
+      {open && (
+        <div className="wb-body">
+          {tab === 'rack' && (
+            <PLCRackMonitor
+              state={state}
+              selectedDeviceId={selectedDeviceId}
+              selectedTag={selectedTag}
+              onSelectDevice={onSelectDevice}
+            />
+          )}
+          {tab === 'watch' && (
+            <WatchTable
+              state={state}
+              selectedDeviceId={selectedDeviceId}
+              selectedTag={selectedTag}
+              onSelectDevice={onSelectDevice}
+            />
+          )}
+          {tab === 'livest' && <LiveSTView state={state} onReloaded={onReloaded} />}
+          {tab === 'json' && (
+            <pre className="json-viewer full-json">
+              {state
+                ? JSON.stringify(
+                    {
+                      schema_version: state.schema_version,
+                      sim: state.sim,
+                      conveyor: state.world.conveyors[0],
+                      pusher: state.world.actuators[0],
+                      sensors: state.world.sensors.map((s) => ({
+                        id: s.id,
+                        tag: s.plc_tag,
+                        pos: s.position,
+                        active: s.active,
+                      })),
+                      items: state.world.items,
+                      plc_timers: state.plc.timers,
+                    },
+                    null,
+                    2
+                  )
+                : '// waiting for state...'}
+            </pre>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};

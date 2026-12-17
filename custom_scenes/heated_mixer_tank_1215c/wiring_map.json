@@ -1,0 +1,116 @@
+{
+  "scene_id": "heated_mixer_tank_1215c",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕(常開)"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕(常閉:未按 = TRUE)"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.2",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停迴路正常(安全繼電器輔助接點)"
+    },
+    {
+      "plc_tag": "I_AgitatorFb",
+      "plant_signal": "sensor.agitator_contactor_fb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "攪拌馬達接觸器回授"
+    },
+    {
+      "plc_tag": "I_LidClosed",
+      "plant_signal": "sensor.lid_closed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I8.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "槽蓋關閉極限開關"
+    },
+    {
+      "plc_tag": "Q_Agitator",
+      "plant_signal": "actuator.agitator_contactor",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "攪拌馬達接觸器"
+    },
+    {
+      "plc_tag": "Q_Heater",
+      "plant_signal": "actuator.heater_ssr",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "加熱器固態繼電器"
+    },
+    {
+      "plc_tag": "Q_AlarmLamp",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報燈"
+    },
+    {
+      "plc_tag": "AI_Temp",
+      "plant_signal": "sensor.tank_temp",
+      "direction": "plant_to_plc",
+      "data_type": "INT",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "槽溫 0-10V 原始值(CPU 內建 AI0) 0..150 °C"
+    },
+    {
+      "plc_tag": "AI_Flow",
+      "plant_signal": "sensor.circ_flow",
+      "direction": "plant_to_plc",
+      "data_type": "INT",
+      "address": "%IW80",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "循環流量 0-20mA 原始值(訊號板 SB 1231 AI1) 0..20 m³/h"
+    },
+    {
+      "plc_tag": "AQ_Speed",
+      "plant_signal": "actuator.agitator_speed",
+      "direction": "plc_to_plant",
+      "data_type": "INT",
+      "address": "%QW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "攪拌速度命令 0-20mA 原始值(CPU 內建 AQ0) 0..1500 rpm"
+    }
+  ]
+}

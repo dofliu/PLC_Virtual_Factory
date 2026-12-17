@@ -1,0 +1,476 @@
+{
+  "scene_id": "dual_station_hydraulic_hot_press",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕，按下時為TRUE，採上升沿啟動。"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕常閉回饋，正常為TRUE，按下停止時為FALSE。"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "製程警報復歸按鈕，採上升沿觸發，不取代獨立安全復歸。"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停正常狀態監視回饋，急停鎖定時為FALSE，警報101。"
+    },
+    {
+      "plc_tag": "I_LightCurtainOk",
+      "plant_signal": "sensor.light_curtain_ok",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "獨立安全系統提供的光柵正常狀態回饋，未遮斷時為TRUE，遮斷時觸發警報102。"
+    },
+    {
+      "plc_tag": "I_SafetyReady",
+      "plant_signal": "sensor.safety_ready",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "獨立安全控制系統就緒監視回饋，未就緒觸發警報103。"
+    },
+    {
+      "plc_tag": "I_PumpOverloadOk",
+      "plant_signal": "fault.pump_overload",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NC",
+      "invert": true,
+      "description": "液壓泵馬達過載保護常閉輔助接點，過載跳脫時為FALSE，警報104。"
+    },
+    {
+      "plc_tag": "I_HeaterOvertempOk",
+      "plant_signal": "fault.heater_overtemp",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.7",
+      "contact": "NC",
+      "invert": true,
+      "description": "模具獨立超溫保護器常閉輔助接點，超溫跳脫時為FALSE，警報105。"
+    },
+    {
+      "plc_tag": "I_FeedHome",
+      "plant_signal": "sensor.feed_home",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "前方進料氣缸縮回原點感測器。"
+    },
+    {
+      "plc_tag": "I_FeedExtended",
+      "plant_signal": "sensor.feed_extended",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "雙工位進料氣缸伸出到位感測器。"
+    },
+    {
+      "plc_tag": "I_PressTop",
+      "plant_signal": "sensor.press_top",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "液壓上模上死點感測器，表示上模回升到位。"
+    },
+    {
+      "plc_tag": "I_PressBottom",
+      "plant_signal": "sensor.press_bottom",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "液壓上模下死點感測器，表示上模下壓到位。"
+    },
+    {
+      "plc_tag": "I_EjectHome",
+      "plant_signal": "sensor.eject_home",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "成品頂出氣缸縮回原點感測器。"
+    },
+    {
+      "plc_tag": "I_EjectExtended",
+      "plant_signal": "sensor.eject_extended",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "成品頂出氣缸伸出到位感測器。"
+    },
+    {
+      "plc_tag": "I_BlankReadyA",
+      "plant_signal": "sensor.blank_ready_a",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8通道0，A工位金屬胚料備妥感測器。"
+    },
+    {
+      "plc_tag": "I_BlankReadyB",
+      "plant_signal": "sensor.blank_ready_b",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8通道1，B工位金屬胚料備妥感測器。"
+    },
+    {
+      "plc_tag": "I_BlankSeatedA",
+      "plant_signal": "sensor.blank_seated_a",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8通道2，A工位下模胚料定位確認。"
+    },
+    {
+      "plc_tag": "I_BlankSeatedB",
+      "plant_signal": "sensor.blank_seated_b",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8通道3，B工位下模胚料定位確認。"
+    },
+    {
+      "plc_tag": "I_ChuteClear",
+      "plant_signal": "sensor.chute_clear",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.4",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "SM 1221 DI8通道4，右側成品滑槽暢通時為TRUE。"
+    },
+    {
+      "plc_tag": "I_PumpRunning",
+      "plant_signal": "sensor.pump_running",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "SM 1221 DI8通道5，液壓泵實際運轉狀態回饋。"
+    },
+    {
+      "plc_tag": "I_HydraulicSafe",
+      "plant_signal": "sensor.hydraulic_safe",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.6",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "SM 1221 DI8通道6，獨立液壓安全控制系統正常狀態回饋，異常觸發警報106。"
+    },
+    {
+      "plc_tag": "I_AnalogHealthy",
+      "plant_signal": "sensor.analog_healthy",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX2.7",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "SM 1221 DI8通道7，外部類比量測診斷介面健康回饋，異常觸發警報107。"
+    },
+    {
+      "plc_tag": "I_HydraulicPressure",
+      "plant_signal": "sensor.hydraulic_pressure",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1231 AI4通道0，液壓壓力工程值，單位bar；%IW64為原始輸入字位址，經縮放後提供REAL，非直接以REAL讀取輸入字。"
+    },
+    {
+      "plc_tag": "I_MoldTemperature",
+      "plant_signal": "sensor.mold_temperature",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW66",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1231 AI4通道1，模具溫度工程值，單位°C；%IW66為原始輸入字位址，經縮放後提供REAL，非直接以REAL讀取輸入字。"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX100.0",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "綠色燈塔，自動生產時常亮；數位孿生虛擬輸出，實體接線需額外DQ。"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX100.1",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "黃色燈塔，待機時常亮，預熱及等待胚料時閃爍；數位孿生虛擬輸出，實體接線需額外DQ。"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX100.2",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "紅色燈塔，警報鎖存時常亮；數位孿生虛擬輸出，實體接線需額外DQ。"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX100.3",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "警報蜂鳴器，每500 ms切換一次；數位孿生虛擬輸出，實體接線需額外DQ。"
+    },
+    {
+      "plc_tag": "Q_FeedExtend",
+      "plant_signal": "actuator.feed_extend",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ0，前方雙工位同步進料氣缸伸出製程請求。"
+    },
+    {
+      "plc_tag": "Q_FeedRetract",
+      "plant_signal": "actuator.feed_retract",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ1，前方雙工位同步進料氣缸縮回製程請求。"
+    },
+    {
+      "plc_tag": "Q_HydraulicPump",
+      "plant_signal": "actuator.hydraulic_pump",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ2，液壓泵運轉製程請求，實際動力控制受獨立安全系統及馬達保護限制。"
+    },
+    {
+      "plc_tag": "Q_PressDown",
+      "plant_signal": "actuator.press_down",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ3，液壓上模下壓製程請求；實際動作必須取得獨立安全系統許可。"
+    },
+    {
+      "plc_tag": "Q_PressUp",
+      "plant_signal": "actuator.press_up",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ4，液壓上模回升開模製程請求；實際動作必須取得獨立安全系統許可。"
+    },
+    {
+      "plc_tag": "Q_PressHold",
+      "plant_signal": "actuator.press_hold",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ5，液壓建壓與保壓製程請求，連續有效保壓時間1500 ms。"
+    },
+    {
+      "plc_tag": "Q_PressRelease",
+      "plant_signal": "actuator.press_release",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ6，液壓製程卸壓請求，壓力降至5 bar以下或等於5 bar後完成卸壓確認。"
+    },
+    {
+      "plc_tag": "Q_MoldHeater",
+      "plant_signal": "actuator.mold_heater",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.7",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ7，模具加熱製程請求，180°C遲滯控制；加熱動力須具備獨立超溫切斷。"
+    },
+    {
+      "plc_tag": "Q_EjectExtend",
+      "plant_signal": "actuator.eject_extend",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.0",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ8，雙工位成品頂出氣缸伸出製程請求，將成品推向右側滑槽。"
+    },
+    {
+      "plc_tag": "Q_EjectRetract",
+      "plant_signal": "actuator.eject_retract",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.1",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "CPU DQ9，雙工位成品頂出氣缸縮回原點製程請求。"
+    },
+    {
+      "plc_tag": "Q_AutoRunning",
+      "plant_signal": "hmi.auto_running",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX101.0",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "HMI自動運轉狀態，自動運轉及製程許可均成立時為TRUE，使用內部記憶位元。"
+    },
+    {
+      "plc_tag": "Q_Heating",
+      "plant_signal": "hmi.heating",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX101.1",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "HMI模具加熱狀態，與加熱製程輸出請求同步。"
+    },
+    {
+      "plc_tag": "Q_TemperatureReady",
+      "plant_signal": "hmi.temperature_ready",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX101.2",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "HMI溫度就緒狀態，自動運轉期間溫度在178～182°C連續穩定200 ms後成立。"
+    },
+    {
+      "plc_tag": "Q_PressureReady",
+      "plant_signal": "hmi.pressure_ready",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX101.3",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "HMI壓力就緒狀態，類比訊號有效且壓力在100～110 bar時成立。"
+    },
+    {
+      "plc_tag": "Q_CycleComplete",
+      "plant_signal": "hmi.cycle_complete",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX101.4",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "雙工位完整生產循環完成脈衝，維持一個PLC掃描週期。"
+    },
+    {
+      "plc_tag": "Q_AlarmActive",
+      "plant_signal": "hmi.alarm_active",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%MX101.5",
+      "contact": "ACTIVE_HIGH",
+      "invert": false,
+      "description": "HMI警報鎖存狀態，異常發生後維持TRUE，直到滿足復歸條件並人工復歸。"
+    },
+    {
+      "plc_tag": "Q_AlarmCode",
+      "plant_signal": "hmi.alarm_code",
+      "direction": "plc_to_plant",
+      "data_type": "INT",
+      "address": "%MW102",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "HMI首發警報碼，16位元有號整數，0代表正常；ANALOG表示非布林數值映射，不占用實體類比輸出。"
+    },
+    {
+      "plc_tag": "Q_CycleCount",
+      "plant_signal": "hmi.cycle_count",
+      "direction": "plc_to_plant",
+      "data_type": "DINT",
+      "address": "%MD104",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "HMI累計完整循環次數，32位元有號整數，每完成一次雙工位循環增加1；ANALOG表示非布林數值映射，不占用實體類比輸出。"
+    },
+    {
+      "plc_tag": "Q_ProductCount",
+      "plant_signal": "hmi.product_count",
+      "direction": "plc_to_plant",
+      "data_type": "DINT",
+      "address": "%MD108",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "HMI累計成品數量，32位元有號整數，等於完整循環次數乘以2；ANALOG表示非布林數值映射，不占用實體類比輸出。"
+    }
+  ]
+}

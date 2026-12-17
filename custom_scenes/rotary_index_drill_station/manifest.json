@@ -1,0 +1,272 @@
+{
+  "scene_name": "CELL-AI · 四工位旋轉分度盤鑽孔站",
+  "description": "分度盤每 90 度定位，依序完成進料夾緊、垂直主軸鑽孔、吹氣檢知與氣缸頂出成品，含主軸過載與分度盤卡阻保護",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1221 DI8",
+      "role": "di",
+      "label": "分度盤與工位感測輸入"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "主軸轉速類比回饋"
+    }
+  ],
+  "faults": [
+    {
+      "id": "spindle_overload",
+      "label": "主軸過載",
+      "description": "鑽孔時主軸轉速超過 6000 rpm 持續 300ms，警報碼 2",
+      "category": "electrical"
+    },
+    {
+      "id": "index_jam",
+      "label": "分度盤卡阻",
+      "description": "分度旋轉超過 1.5 秒仍未到位，警報碼 3",
+      "category": "mechanical"
+    },
+    {
+      "id": "blow_check_fail",
+      "label": "吹氣檢知失敗",
+      "description": "吹氣檢知無法確認孔位通暢，需人工檢查",
+      "category": "sensor"
+    },
+    {
+      "id": "part_missing",
+      "label": "進料缺件",
+      "description": "1號站無工件，夾緊與鑽孔流程無法進行",
+      "category": "material"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "LOAD_CLAMP (進料夾緊)",
+    "20": "INDEX_ROTATE (分度旋轉)",
+    "30": "DRILLING (主軸鑽孔)",
+    "40": "BLOW_CHECK (吹氣檢知)",
+    "50": "EJECT (氣缸頂出)",
+    "80": "CYCLE_DONE (週期完成)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "主軸過載 (轉速超限)",
+    "3": "分度盤卡阻 (未到位逾時)"
+  },
+  "hud_metrics": [
+    {
+      "label": "完成件數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "pcs",
+      "sub": "累計加工完成"
+    },
+    {
+      "label": "主軸轉速",
+      "key": "I_SpindleRpm",
+      "source": "plc",
+      "unit": "rpm",
+      "sub": "AI 類比回饋"
+    },
+    {
+      "label": "不良品數",
+      "key": "reject_count",
+      "source": "custom",
+      "unit": "pcs",
+      "sub": "吹氣檢知失敗累計"
+    },
+    {
+      "label": "稼動率",
+      "key": "oee_rate",
+      "source": "custom",
+      "unit": "%",
+      "sub": "運轉時間占比"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充進料",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空成品",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "index_table",
+      "label": "旋轉分度盤",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.5,
+        0.0
+      ],
+      "highlightRadius": 0.8,
+      "tags": [
+        "Q_IndexMotor",
+        "I_IndexInPos"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tIndex",
+        "tIndexJam"
+      ],
+      "ledIds": [
+        "DQ.1",
+        "DI.2"
+      ],
+      "description": "四工位分度盤，每次旋轉 90 度並以感測器確認定位"
+    },
+    {
+      "id": "clamp_station",
+      "label": "1號站 進料夾緊氣缸",
+      "category": "actuator",
+      "worldAnchor": [
+        -1.5,
+        0.6,
+        0.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "I_PartPresent",
+        "Q_ClampCyl",
+        "I_ClampOn"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tLoad"
+      ],
+      "ledIds": [
+        "DI.0",
+        "DQ.0",
+        "DI.1"
+      ],
+      "description": "偵測工件到位並以氣缸夾緊固定"
+    },
+    {
+      "id": "drill_spindle",
+      "label": "2號站 垂直鑽孔主軸",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.4,
+        1.5
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Q_SpindleRun",
+        "Q_SpindleFeed",
+        "I_SpindleDown",
+        "I_SpindleUp",
+        "I_SpindleRpm"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tDrill",
+        "tOverload"
+      ],
+      "ledIds": [
+        "DQ.2",
+        "DQ.3",
+        "DI.3",
+        "DI.4",
+        "AI.0"
+      ],
+      "description": "垂直進給鑽孔主軸，具轉速類比回饋與過載保護"
+    },
+    {
+      "id": "blow_check",
+      "label": "3號站 吹氣檢知",
+      "category": "sensor",
+      "worldAnchor": [
+        1.5,
+        0.6,
+        0.0
+      ],
+      "highlightRadius": 0.35,
+      "tags": [
+        "Q_BlowValve",
+        "I_BlowOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tBlow"
+      ],
+      "ledIds": [
+        "DQ.4",
+        "DI.5"
+      ],
+      "description": "吹氣清屑並檢知孔位是否通暢"
+    },
+    {
+      "id": "eject_cylinder",
+      "label": "4號站 頂出氣缸",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.5,
+        -1.5
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_EjectCyl",
+        "I_EjectBack"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tEject"
+      ],
+      "ledIds": [
+        "DQ.5",
+        "DI.6"
+      ],
+      "description": "將完成鑽孔的成品頂出至料槽"
+    },
+    {
+      "id": "output_bin",
+      "label": "成品料槽",
+      "category": "bin",
+      "worldAnchor": [
+        0.0,
+        0.1,
+        -2.3
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "C_CycleCount"
+      ],
+      "internals": [
+        "C_CycleCount"
+      ],
+      "timers": [],
+      "ledIds": [],
+      "description": "收集頂出的成品並累計完成件數"
+    }
+  ],
+  "scene_id": "rotary_index_drill_station",
+  "created_by": "anthropic:claude-sonnet-5-5"
+}

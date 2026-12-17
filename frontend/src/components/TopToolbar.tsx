@@ -1,0 +1,186 @@
+import React, { useEffect, useState } from 'react';
+import { SceneCatalogItem, SceneState } from '../types/sceneState';
+import {
+  IconCode,
+  IconCpu,
+  IconCube3D,
+  IconPanelToggle,
+  IconPause,
+  IconPlan2D,
+  IconPlay,
+  IconReset,
+  IconStep,
+  IconWiring,
+} from './Icons';
+
+interface TopToolbarProps {
+  state: SceneState | null;
+  connected: boolean;
+  viewMode: '2d' | '3d';
+  dockOpen: boolean;
+  scenesVersion: number;
+  onToggleDock: () => void;
+  onViewModeChange: (mode: '2d' | '3d') => void;
+  onSwitchScene: (sceneId: string) => void;
+  onOpenConfigurator: () => void;
+  onSim: (cmd: 'start' | 'pause' | 'step' | 'reset' | 'speed', extra?: Record<string, unknown>) => void;
+  onOpenST: () => void;
+  onOpenWiring: () => void;
+  onOpenAdapter: () => void;
+}
+
+export const TopToolbar: React.FC<TopToolbarProps> = ({
+  state,
+  connected,
+  viewMode,
+  dockOpen,
+  scenesVersion,
+  onToggleDock,
+  onViewModeChange,
+  onSwitchScene,
+  onOpenConfigurator,
+  onSim,
+  onOpenST,
+  onOpenWiring,
+  onOpenAdapter,
+}) => {
+  const [scenes, setScenes] = useState<SceneCatalogItem[]>([
+    { id: 'conveyor_sorting', name: 'CELL-01 · 輸送帶分揀線', is_custom: false },
+    { id: 'tank_level', name: 'CELL-02 · 工業製程液位槽 (SM AI/AQ)', is_custom: false },
+    { id: 'gantry_pick_place', name: 'CELL-03 · 三軸龍門取放 (3D Skill 外掛)', is_custom: false },
+  ]);
+
+  useEffect(() => {
+    fetch('/api/scenes')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.scenes) && data.scenes.length > 0) {
+          setScenes(data.scenes);
+        }
+      })
+      .catch(() => {});
+  }, [scenesVersion, state?.scene_id]);
+
+  const running = state?.sim.running ?? false;
+  const speed = state?.sim.speed_scale ?? 1.0;
+
+  return (
+    <header className="studio-header">
+      <div className="hdr-group">
+        <div className="brand-lockup">
+          <div className="brand-mark">VF</div>
+          <div className="brand-meta">
+            <span className="brand-name">VIRTUAL FACTORY</span>
+            <span className="brand-cell">數位孿生驗證環境</span>
+          </div>
+        </div>
+
+        <label className="scene-picker-wrap" title="切換目前要模擬的工廠範例專案">
+          <span className="scene-picker-lbl">場景</span>
+          <select
+            className="scene-picker"
+            value={state?.scene_id ?? 'conveyor_sorting'}
+            onChange={(e) => onSwitchScene(e.target.value)}
+            aria-label="切換工廠場景"
+          >
+            {scenes.map((sc) => (
+              <option key={sc.id} value={sc.id}>
+                {sc.is_custom ? `[AI] ${sc.name}` : sc.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="hdr-sep" />
+
+        <div className="transport-capsule">
+          <button
+            className={`t-btn ${running ? 't-running' : 't-play'}`}
+            onClick={() => onSim(running ? 'pause' : 'start')}
+            title="開始 / 暫停模擬時鐘"
+          >
+            {running ? <IconPause size={13} /> : <IconPlay size={13} />}
+            <span>{running ? '暫停' : '執行'}</span>
+          </button>
+          <button
+            className="t-btn"
+            onClick={() => onSim('step', { steps: 1 })}
+            disabled={running}
+            title="單步推進 20ms (2 PLC Scans)"
+          >
+            <IconStep size={13} />
+          </button>
+          <button
+            className="t-btn"
+            onClick={() => onSim('reset', { warm: false })}
+            title="重置場景與 VirtualPLC"
+          >
+            <IconReset size={13} />
+          </button>
+          <div className="t-sep" />
+          {[0.5, 1, 2].map((s) => (
+            <button
+              key={s}
+              className={`t-rate ${Math.abs(speed - s) < 0.05 ? 'active' : ''}`}
+              onClick={() => onSim('speed', { speed_scale: s })}
+            >
+              {s}x
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="hdr-group">
+        <div className="seg-control" role="group" aria-label="視圖切換">
+          <button
+            className={`seg-btn ${viewMode === '3d' ? 'active' : ''}`}
+            onClick={() => onViewModeChange('3d')}
+          >
+            <IconCube3D size={14} />
+            <span>3D 實景</span>
+          </button>
+          <button
+            className={`seg-btn ${viewMode === '2d' ? 'active' : ''}`}
+            onClick={() => onViewModeChange('2d')}
+          >
+            <IconPlan2D size={14} />
+            <span>2D 工程圖</span>
+          </button>
+        </div>
+
+        <div className="hdr-sep" />
+
+        <button className="hdr-tool accent" onClick={onOpenConfigurator} title="三模式產線與 S7-1200 機架配置中心">
+          <IconWiring size={14} />
+          <span>產線配置</span>
+        </button>
+        <button className="hdr-tool" onClick={onOpenST} title="編輯與熱載入 ST 程式">
+          <IconCode size={14} />
+          <span>ST 程式</span>
+        </button>
+        <button className="hdr-tool" onClick={onOpenWiring} title="檢視 I/O 接線映射表">
+          <span>接線表</span>
+        </button>
+        <button className="hdr-tool" onClick={onOpenAdapter} title="切換 PLCAdapter 模式">
+          <IconCpu size={14} />
+          <span>{state?.sim.adapter_mode === 'http' ? 'HTTP' : 'Direct'}</span>
+        </button>
+
+        <div className="telemetry-pill" title="模擬時間與 PLC 掃描週期">
+          <span className={`ws-dot ${connected ? 'ok' : 'err'}`} />
+          <span>{((state?.sim.sim_time_ms ?? 0) / 1000).toFixed(1)}s</span>
+          <span className="tele-dim">/</span>
+          <span>{state?.sim.plc_cycles ?? 0} cyc</span>
+        </div>
+
+        <button
+          className={`hdr-icon-btn ${dockOpen ? 'active' : ''}`}
+          onClick={onToggleDock}
+          title="展開 / 收合電控操作箱"
+        >
+          <IconPanelToggle size={15} />
+        </button>
+      </div>
+    </header>
+  );
+};

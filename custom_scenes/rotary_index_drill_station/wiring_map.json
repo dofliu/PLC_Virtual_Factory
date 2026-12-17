@@ -1,0 +1,226 @@
+{
+  "scene_id": "rotary_index_drill_station",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕 (NC，TRUE=未按下)"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停 (NC，TRUE=正常)"
+    },
+    {
+      "plc_tag": "I_PartPresent",
+      "plant_signal": "sensor.part_present",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX8.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "1號站工件到位感測器"
+    },
+    {
+      "plc_tag": "I_ClampOn",
+      "plant_signal": "sensor.clamp_on",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX8.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "夾緊氣缸閉合感測器"
+    },
+    {
+      "plc_tag": "I_IndexInPos",
+      "plant_signal": "sensor.index_in_pos",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX8.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "分度盤定位到位感測器"
+    },
+    {
+      "plc_tag": "I_SpindleDown",
+      "plant_signal": "sensor.spindle_down",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX8.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "主軸下限位感測器"
+    },
+    {
+      "plc_tag": "I_SpindleUp",
+      "plant_signal": "sensor.spindle_up",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX8.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "主軸上限位感測器"
+    },
+    {
+      "plc_tag": "I_BlowOk",
+      "plant_signal": "sensor.blow_ok",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX8.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "吹氣檢知通過訊號"
+    },
+    {
+      "plc_tag": "I_EjectBack",
+      "plant_signal": "sensor.eject_back",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX8.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "頂出氣缸縮回感測器"
+    },
+    {
+      "plc_tag": "I_SpindleRpm",
+      "plant_signal": "sensor.spindle_rpm",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "主軸轉速類比回饋 (SM 1231 AI4)"
+    },
+    {
+      "plc_tag": "Q_ClampCyl",
+      "plant_signal": "actuator.clamp_cyl",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "夾緊氣缸電磁閥"
+    },
+    {
+      "plc_tag": "Q_IndexMotor",
+      "plant_signal": "actuator.index_motor",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "分度盤驅動馬達"
+    },
+    {
+      "plc_tag": "Q_SpindleRun",
+      "plant_signal": "actuator.spindle_run",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "主軸旋轉啟動"
+    },
+    {
+      "plc_tag": "Q_SpindleFeed",
+      "plant_signal": "actuator.spindle_feed",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "主軸下降進給"
+    },
+    {
+      "plc_tag": "Q_BlowValve",
+      "plant_signal": "actuator.blow_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "吹氣電磁閥"
+    },
+    {
+      "plc_tag": "Q_EjectCyl",
+      "plant_signal": "actuator.eject_cyl",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "頂出氣缸電磁閥"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "警示燈綠 (運轉中)"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "警示燈黃 (待機閃爍)"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "警示燈紅 (異常)"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "蜂鳴器"
+    }
+  ]
+}

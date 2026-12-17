@@ -1,0 +1,273 @@
+{
+  "scene_name": "CELL-AI · 雙工位液壓熱壓成型沖床工作站",
+  "description": "前方進料氣缸推送金屬胚料至 180°C 恆溫下模，經安全光柵確認後雙導柱液壓上模下壓並保壓 1.5 秒成型，回升後由頂出氣缸排料至右側滑槽。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1221 DI8",
+      "role": "di",
+      "label": "SM 1221 DI8 (安全光柵與機構極限)"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "SM 1231 AI4 (油壓與模具溫度回饋)"
+    }
+  ],
+  "faults": [
+    {
+      "id": "light_curtain_breach",
+      "label": "安全光柵闖入遮斷",
+      "description": "作業期間人員或異物遮斷安全光柵，觸發緊急停機 (警報碼 102)",
+      "category": "sensor"
+    },
+    {
+      "id": "hyd_pump_overload",
+      "label": "液壓泵馬達熱過載",
+      "description": "液壓泵熱過載繼電器跳脫，切斷油壓與電熱輸出 (警報碼 103)",
+      "category": "electrical"
+    },
+    {
+      "id": "mold_overtemp",
+      "label": "模具超溫失控 (>220°C)",
+      "description": "溫控固態繼電器異常導致模具溫度超過 220°C 安全上限 (警報碼 104)",
+      "category": "electrical"
+    },
+    {
+      "id": "hyd_overpressure",
+      "label": "液壓系統超壓 (>250 bar)",
+      "description": "溢流閥卡滯導致油壓超過 250 bar 安全上限 (警報碼 105)",
+      "category": "mechanical"
+    },
+    {
+      "id": "press_cylinder_jam",
+      "label": "液壓上模導柱卡阻",
+      "description": "雙導柱液壓上模下壓或回升逾時未達極限 (警報碼 203/204)",
+      "category": "mechanical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機原點)",
+    "10": "FEED_ADV (胚料推入下模)",
+    "20": "FEED_RET (進料氣缸退回)",
+    "30": "PRESS_DOWN (液壓上模下壓)",
+    "40": "HOLD_PRESS (180°C 熱壓保壓 1.5s)",
+    "50": "PRESS_UP (開模回升)",
+    "60": "EJECT_ADV (頂出成品至滑槽)",
+    "70": "EJECT_RET (頂出氣缸退回)",
+    "90": "ALARM (安全保護停機)"
+  },
+  "alarm_texts": {
+    "0": "系統正常",
+    "101": "急停按鈕觸發 (E-Stop)",
+    "102": "安全光柵遮斷急停",
+    "103": "液壓泵馬達熱過載跳脫",
+    "104": "模具超溫保護 (> 220°C)",
+    "105": "液壓系統超壓保護 (> 250 bar)",
+    "201": "進料氣缸前進逾時",
+    "202": "進料氣缸退回逾時",
+    "203": "液壓上模下壓逾時",
+    "204": "液壓上模回升逾時",
+    "205": "頂出氣缸推出逾時",
+    "206": "頂出氣缸退回逾時"
+  },
+  "hud_metrics": [
+    {
+      "label": "成型產量",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "pcs",
+      "sub": "累計熱壓成品數"
+    },
+    {
+      "label": "模具溫度",
+      "key": "I_MoldTempC",
+      "source": "plc",
+      "unit": "°C",
+      "sub": "目標恆溫 180°C"
+    },
+    {
+      "label": "系統油壓",
+      "key": "I_HydPressureBar",
+      "source": "plc",
+      "unit": "bar",
+      "sub": "成型油壓回饋"
+    },
+    {
+      "label": "警報代碼",
+      "key": "AlarmCode",
+      "source": "plc",
+      "unit": "",
+      "sub": "0 = 正常運行"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充金屬胚料",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空右側成品滑槽",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "feed_cylinder",
+      "label": "前方進料氣缸組",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.85,
+        0.95
+      ],
+      "highlightRadius": 0.36,
+      "tags": [
+        "Q_FeedFwd",
+        "Q_FeedRet",
+        "I_FeedHome",
+        "I_FeedEnd"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonFeedAdvTout",
+        "tonFeedRetTout"
+      ],
+      "ledIds": [
+        "DQ.2",
+        "DQ.3",
+        "DI8.2",
+        "DI8.3"
+      ],
+      "description": "將前方料匣金屬胚料推入熱壓下模定位"
+    },
+    {
+      "id": "safety_light_curtain",
+      "label": "沖床安全光柵",
+      "category": "sensor",
+      "worldAnchor": [
+        0.0,
+        1.15,
+        0.55
+      ],
+      "highlightRadius": 0.42,
+      "tags": [
+        "I_LightCurtainOk"
+      ],
+      "internals": [
+        "alarmActive",
+        "AlarmCode"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI8.0"
+      ],
+      "description": "紅外線安全光幕，作業中遮斷立即觸發 Alarm 102 急停"
+    },
+    {
+      "id": "hydraulic_press_ram",
+      "label": "雙導柱液壓熱壓上模",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "highlightRadius": 0.48,
+      "tags": [
+        "Q_HydPump",
+        "Q_PressDown",
+        "Q_PressUp",
+        "I_PressUpLS",
+        "I_PressDownLS",
+        "I_HydPressureBar",
+        "I_HydPumpOverloadOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonHoldPress",
+        "tonPressDownTout",
+        "tonPressUpTout"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DQ.4",
+        "DQ.5",
+        "DI8.4",
+        "DI8.5",
+        "AI.0"
+      ],
+      "description": "雙導柱液壓主缸驅動上模下壓並保壓 1.5 秒成型"
+    },
+    {
+      "id": "heated_lower_die",
+      "label": "180°C 電熱成型下模",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.82,
+        0.0
+      ],
+      "highlightRadius": 0.38,
+      "tags": [
+        "Q_MoldHeater",
+        "I_MoldTempC"
+      ],
+      "internals": [
+        "heaterCmd"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.1",
+        "AI.1"
+      ],
+      "description": "內建電熱管與熱電偶回饋，維持 178~182°C 遲滯恆溫控制與 220°C 超溫保護"
+    },
+    {
+      "id": "eject_cylinder_chute",
+      "label": "頂出氣缸與右側成品滑槽",
+      "category": "actuator",
+      "worldAnchor": [
+        0.75,
+        0.85,
+        0.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_EjectFwd",
+        "Q_EjectRet",
+        "I_EjectHome",
+        "I_EjectEnd"
+      ],
+      "internals": [
+        "C_CycleCount"
+      ],
+      "timers": [
+        "tonEjectAdvTout",
+        "tonEjectRetTout"
+      ],
+      "ledIds": [
+        "DQ.6",
+        "DQ.7",
+        "DI8.6",
+        "DI8.7"
+      ],
+      "description": "開模後將熱壓成型工件橫向推入右側成品滑槽"
+    }
+  ],
+  "scene_id": "hydraulic_hot_forming_press",
+  "created_by": "gemini:gemini-4-carbon"
+}

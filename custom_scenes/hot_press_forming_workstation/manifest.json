@@ -1,0 +1,303 @@
+{
+  "scene_name": "CELL-AI · 雙工位液壓熱壓成型沖床工作站",
+  "description": "進料氣缸推入金屬胚料，光柵確認安全後液壓上模下壓成型並保壓1.5秒，模具恆溫180°C，開模後頂出氣缸將成品推至右側成品滑槽",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1221 DI8",
+      "role": "di",
+      "label": "SM 1221 數位輸入 (擴充訊號)"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "SM 1231 類比輸入 (油壓/模溫)"
+    }
+  ],
+  "faults": [
+    {
+      "id": "light_curtain_break",
+      "label": "安全光柵遮斷",
+      "description": "沖壓區光柵遮斷，疑似人員闖入，立即停機 (警報碼 2)",
+      "category": "electrical"
+    },
+    {
+      "id": "pump_overload",
+      "label": "液壓泵過載",
+      "description": "液壓泵馬達熱過載跳脫，停止加壓 (警報碼 3)",
+      "category": "electrical"
+    },
+    {
+      "id": "die_overtemp",
+      "label": "模具超溫",
+      "description": "模具溫度超過 200°C，強制切斷加熱 (警報碼 4)",
+      "category": "sensor"
+    },
+    {
+      "id": "oil_overpressure",
+      "label": "油壓過高",
+      "description": "液壓油壓超過 250 bar，疑似洩壓閥失效 (警報碼 5)",
+      "category": "mechanical"
+    },
+    {
+      "id": "cylinder_timeout",
+      "label": "氣缸/油缸行程逾時",
+      "description": "進料、下壓、頂出任一步驟超過 8 秒未到位 (警報碼 6)",
+      "category": "mechanical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機/模具預熱)",
+    "10": "FEED_FWD (進料缸推入胚料)",
+    "20": "FEED_BACK (進料缸退回)",
+    "30": "PRESS_DOWN (上模下壓)",
+    "40": "PRESS_HOLD (保壓成型 1.5s)",
+    "50": "PRESS_UP (開模回升)",
+    "60": "EJECT_FWD (頂出缸推出成品)",
+    "70": "EJECT_BACK (頂出缸退回)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "安全光柵遮斷",
+    "3": "液壓泵過載跳脫",
+    "4": "模具超溫 (>200°C)",
+    "5": "油壓過高 (>250 bar)",
+    "6": "行程逾時 (8s 未到位)"
+  },
+  "hud_metrics": [
+    {
+      "label": "完成件數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "件",
+      "sub": "成型循環累計"
+    },
+    {
+      "label": "油壓",
+      "key": "I_OilPressure",
+      "source": "plc",
+      "unit": "bar",
+      "sub": "液壓系統壓力"
+    },
+    {
+      "label": "模具溫度",
+      "key": "I_DieTemp",
+      "source": "plc",
+      "unit": "°C",
+      "sub": "目標 175~185°C"
+    },
+    {
+      "label": "成品滑槽",
+      "key": "binCount",
+      "source": "custom",
+      "unit": "件",
+      "sub": "右側成品堆積"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充金屬胚料",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空成品滑槽",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "feed_cylinder",
+      "label": "進料氣缸",
+      "category": "actuator",
+      "worldAnchor": [
+        -2.0,
+        0.3,
+        0.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_FeedFwd",
+        "I_FeedHome",
+        "I_FeedEnd"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tStepFault"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DI.4",
+        "DI.5"
+      ],
+      "description": "將金屬胚料由前方推入下模的進料氣缸"
+    },
+    {
+      "id": "press_ram",
+      "label": "液壓上模（雙導柱）",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.2,
+        0.0
+      ],
+      "highlightRadius": 0.6,
+      "tags": [
+        "Q_PressDown",
+        "Q_PressUp",
+        "I_PressUpLS",
+        "I_PressDownLS"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tHold",
+        "tStepFault"
+      ],
+      "ledIds": [
+        "DQ.1",
+        "DQ.2",
+        "DI.6",
+        "DI.7"
+      ],
+      "description": "雙導柱液壓上模，下壓成型並保壓 1.5 秒後回升"
+    },
+    {
+      "id": "eject_cylinder",
+      "label": "頂出氣缸",
+      "category": "actuator",
+      "worldAnchor": [
+        1.5,
+        0.3,
+        0.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_EjectFwd",
+        "I_EjectHome",
+        "I_EjectEnd"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tStepFault"
+      ],
+      "ledIds": [
+        "DQ.3",
+        "DI.8",
+        "DI.9"
+      ],
+      "description": "開模後將成品推至右側成品滑槽"
+    },
+    {
+      "id": "die_heater",
+      "label": "模具加熱器",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.2,
+        0.0
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Q_Heater",
+        "I_DieTemp"
+      ],
+      "internals": [
+        "tempReady",
+        "overTemp"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.4",
+        "AI.1"
+      ],
+      "description": "模具加熱並以滯回控制維持約 180°C"
+    },
+    {
+      "id": "hydraulic_pump",
+      "label": "液壓泵站",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.2,
+        -1.5
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Q_PumpRun",
+        "I_PumpOverload",
+        "I_OilPressure"
+      ],
+      "internals": [
+        "safeOk",
+        "overPress"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.5",
+        "DI.2",
+        "AI.0"
+      ],
+      "description": "提供上模液壓動力，具過載保護與油壓監控"
+    },
+    {
+      "id": "light_curtain",
+      "label": "安全光柵",
+      "category": "sensor",
+      "worldAnchor": [
+        -1.0,
+        0.8,
+        1.2
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "I_LightCurtain"
+      ],
+      "internals": [
+        "safeOk"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.1"
+      ],
+      "description": "監測沖壓區是否有人員闖入，遮斷即急停"
+    },
+    {
+      "id": "output_chute",
+      "label": "右側成品滑槽",
+      "category": "bin",
+      "worldAnchor": [
+        2.5,
+        0.15,
+        0.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "C_CycleCount"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [],
+      "description": "收集頂出成品的滑槽"
+    }
+  ],
+  "scene_id": "hot_press_forming_workstation",
+  "created_by": "anthropic:claude-sonnet-5-5"
+}
