@@ -1,0 +1,296 @@
+{
+  "scene_id": "geothermal_flash_steam_plant",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "電控盤啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "電控盤停止按鈕 (NC 常閉)"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "電控盤警報復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "緊急停止按鈕 (NC 常閉)"
+    },
+    {
+      "plc_tag": "I_CoolingFanRunning",
+      "plant_signal": "sensor.cooling_fan_running",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "冷卻水塔風扇運轉接觸器回饋"
+    },
+    {
+      "plc_tag": "I_CoolingFanOverloadOk",
+      "plant_signal": "fault.cooling_fan_overload",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "NC",
+      "invert": true,
+      "description": "冷卻水塔風扇熱過載保護 (NC 常閉)"
+    },
+    {
+      "plc_tag": "I_ReinjPumpRunning",
+      "plant_signal": "sensor.reinj_pump_running",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "熱水回注泵浦運轉回饋"
+    },
+    {
+      "plc_tag": "I_SteamValveOpenLS",
+      "plant_signal": "sensor.steam_valve_open_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "主蒸氣電動閥開啟到位極限開關"
+    },
+    {
+      "plc_tag": "I_SteamValveClosedLS",
+      "plant_signal": "sensor.steam_valve_closed_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "主蒸氣電動閥關閉到位極限開關"
+    },
+    {
+      "plc_tag": "I_BreakerClosed",
+      "plant_signal": "sensor.breaker_closed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "升壓變壓器併網斷路器閉合狀態回饋"
+    },
+    {
+      "plc_tag": "I_QuickLoadBoost",
+      "plant_signal": "sensor.quick_load_boost",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "快捷測試：負載提升請求訊號"
+    },
+    {
+      "plc_tag": "I_QuickSafetyRelief",
+      "plant_signal": "sensor.quick_safety_relief",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "快捷測試：安全洩壓請求訊號"
+    },
+    {
+      "plc_tag": "I_FaultValveStuck",
+      "plant_signal": "fault.steam_valve_stuck",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "故障注入：主蒸氣閥卡死觸發訊號"
+    },
+    {
+      "plc_tag": "I_FaultPressSensor",
+      "plant_signal": "fault.press_sensor_fault",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "故障注入：井口壓力感測器異常訊號"
+    },
+    {
+      "plc_tag": "I_WellPressureBar",
+      "plant_signal": "sensor.well_pressure_bar",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "地熱生產井口蒸氣壓力 (bar)"
+    },
+    {
+      "plc_tag": "I_SteamTempC",
+      "plant_signal": "sensor.steam_temp_c",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW68",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "氣液分離器出口蒸氣溫度 (°C)"
+    },
+    {
+      "plc_tag": "I_TurbineRpm",
+      "plant_signal": "sensor.turbine_rpm",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW72",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "蒸氣渦輪轉子即時轉速 (RPM)"
+    },
+    {
+      "plc_tag": "I_PowerMW",
+      "plant_signal": "sensor.power_mw",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW76",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "同步發電機有效輸出功率 (MW)"
+    },
+    {
+      "plc_tag": "Q_CoolingFanRun",
+      "plant_signal": "actuator.cooling_fan_run",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "冷卻水塔頂部旋轉風扇啟動輸出"
+    },
+    {
+      "plc_tag": "Q_ReinjPumpRun",
+      "plant_signal": "actuator.reinj_pump_run",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "熱水回注泵浦馬達啟動輸出"
+    },
+    {
+      "plc_tag": "Q_SteamIsoValveOpen",
+      "plant_signal": "actuator.steam_iso_valve_open",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "井口主蒸氣電動隔離閥開啟指令"
+    },
+    {
+      "plc_tag": "Q_GridBreakerClose",
+      "plant_signal": "actuator.grid_breaker_close",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "升壓變壓器併網斷路器投入閉合指令"
+    },
+    {
+      "plc_tag": "Q_SafetyReliefValve",
+      "plant_signal": "actuator.safety_relief_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "管線安全洩壓電磁閥開啟輸出"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈塔：綠燈 (升速閃爍/併網常亮)"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈塔：黃燈 (待機/停機/洩壓提示)"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈塔：紅燈 (故障跳機警報)"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報蜂鳴器輸出"
+    },
+    {
+      "plc_tag": "Q_SteamValvePct",
+      "plant_signal": "actuator.steam_valve_pct",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW80",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "主蒸氣調節閥開度百分比 (0.0~100.0%)"
+    },
+    {
+      "plc_tag": "Q_ReinjFlowPct",
+      "plant_signal": "actuator.reinj_flow_pct",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW84",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "熱水回注流量調節閥開度百分比 (0.0~100.0%)"
+    }
+  ]
+}

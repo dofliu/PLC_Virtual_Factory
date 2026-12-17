@@ -1,0 +1,310 @@
+{
+  "scene_name": "CELL-AI · 閃蒸式地熱發電廠微縮機組",
+  "description": "整合地熱生產井口、氣液分離器、蒸氣渦輪發電機、冷卻水塔、熱水回注泵與升壓併網斷路器之閉環發電數位孿生工作站",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "井口壓力/蒸氣溫度/轉速/功率 AI4"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1232 AQ2",
+      "role": "aq",
+      "label": "主蒸氣調節閥/回注流量閥 AQ2"
+    }
+  ],
+  "faults": [
+    {
+      "id": "steam_valve_stuck",
+      "label": "主蒸氣閥卡死",
+      "description": "主蒸氣電動閥閥芯卡滯無法開關到位，觸發警報碼 101 並緊急切斷機組",
+      "category": "mechanical"
+    },
+    {
+      "id": "cooling_fan_overload",
+      "label": "冷卻塔風扇過載",
+      "description": "冷卻水塔頂部風扇馬達熱繼電器過載跳脫 (NC 斷開)，觸發警報碼 102",
+      "category": "electrical"
+    },
+    {
+      "id": "turbine_overspeed",
+      "label": "渦輪超速跳機 (>3300 RPM)",
+      "description": "蒸氣渦輪轉子超過安全轉速上限 3300 RPM (Overspeed Trip)，觸發警報碼 103 並自動開啟安全洩壓閥",
+      "category": "mechanical"
+    },
+    {
+      "id": "press_sensor_fault",
+      "label": "井口壓力感測器異常",
+      "description": "地熱井口壓力傳送器斷線或讀值超限異常，觸發警報碼 104 保護停機",
+      "category": "sensor"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "START_AUX (啟動冷卻塔與回注泵)",
+    "20": "WARMUP_VALVE (緩開主蒸氣閥暖機升壓)",
+    "30": "RAMP_TURBINE (渦輪升速至 3000 RPM)",
+    "40": "CLOSE_BREAKER (閉合併網斷路器)",
+    "50": "STEADY_GEN (穩態併網發電 4.5 MW)",
+    "60": "SEPARATOR_BALANCE (分離器回注流量平衡)",
+    "70": "SAFE_SHUTDOWN (安全解列停機)",
+    "90": "ALARM (異常跳機保護)"
+  },
+  "alarm_texts": {
+    "0": "系統正常",
+    "101": "主蒸氣電動閥卡死或位置異常",
+    "102": "冷卻水塔頂部風扇馬達過載跳脫",
+    "103": "蒸氣渦輪超速跳機 (Overspeed Trip > 3300 RPM)",
+    "104": "地熱生產井口壓力感測器訊號異常",
+    "105": "冷卻風扇或回注泵啟動回饋超時",
+    "106": "蒸氣渦輪升速同步超時 (< 2920 RPM)",
+    "107": "升壓變壓器併網斷路器閉合異常/跳脫",
+    "999": "緊急停止按鈕觸發 (E-Stop)"
+  },
+  "hud_metrics": [
+    {
+      "label": "發電功率",
+      "key": "I_PowerMW",
+      "source": "plc",
+      "unit": "MW",
+      "sub": "額定 4.5 MW"
+    },
+    {
+      "label": "渦輪轉速",
+      "key": "I_TurbineRpm",
+      "source": "plc",
+      "unit": "RPM",
+      "sub": "同步 3000 RPM"
+    },
+    {
+      "label": "井口壓力",
+      "key": "I_WellPressureBar",
+      "source": "plc",
+      "unit": "bar",
+      "sub": "生產井口蒸氣壓"
+    },
+    {
+      "label": "蒸氣溫度",
+      "key": "I_SteamTempC",
+      "source": "plc",
+      "unit": "°C",
+      "sub": "閃蒸分離器出口"
+    },
+    {
+      "label": "主蒸氣閥開度",
+      "key": "Q_SteamValvePct",
+      "source": "plc",
+      "unit": "%",
+      "sub": "SM 1232 AQ 輸出"
+    },
+    {
+      "label": "平衡發電週期",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "次",
+      "sub": "累計穩態結算"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "load_boost",
+      "label": "⚡ 負載提升測試",
+      "style": "metal"
+    },
+    {
+      "action": "safety_relief",
+      "label": "💨 安全洩壓測試",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "wellhead_steam_valve",
+      "label": "地熱生產井口與主蒸氣電動閥",
+      "category": "actuator",
+      "worldAnchor": [
+        -2.4,
+        0.65,
+        0.8
+      ],
+      "highlightRadius": 0.45,
+      "tags": [
+        "Q_SteamIsoValveOpen",
+        "Q_SteamValvePct",
+        "Q_SafetyReliefValve",
+        "I_SteamValveOpenLS",
+        "I_SteamValveClosedLS",
+        "I_WellPressureBar"
+      ],
+      "internals": [
+        "state",
+        "pressSensorBad"
+      ],
+      "timers": [
+        "tonWarmupDone",
+        "tonValveTimeout"
+      ],
+      "ledIds": [
+        "DQ.2",
+        "DQ.4",
+        "DI.7",
+        "DI.8"
+      ],
+      "description": "控制地熱生產井口蒸氣導入與調節開度，配備過壓安全洩壓電磁閥與井口壓力傳送器"
+    },
+    {
+      "id": "flash_separator",
+      "label": "圓柱形氣液閃蒸分離器",
+      "category": "sensor",
+      "worldAnchor": [
+        -1.2,
+        1.0,
+        0.6
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "I_SteamTempC",
+        "I_WellPressureBar",
+        "Q_ReinjFlowPct"
+      ],
+      "internals": [
+        "state",
+        "C_CycleCount"
+      ],
+      "timers": [
+        "tonBalanceCheck"
+      ],
+      "ledIds": [
+        "AI.0",
+        "AI.1"
+      ],
+      "description": "將地熱兩相流體閃蒸分離為高乾度飽和蒸氣送往渦輪，分離後地熱鹵水導向回注管線"
+    },
+    {
+      "id": "turbine_generator",
+      "label": "蒸氣渦輪與同步發電機組",
+      "category": "actuator",
+      "worldAnchor": [
+        0.2,
+        0.75,
+        0.4
+      ],
+      "highlightRadius": 0.6,
+      "tags": [
+        "I_TurbineRpm",
+        "I_PowerMW",
+        "Q_SteamValvePct"
+      ],
+      "internals": [
+        "state",
+        "AlarmCode"
+      ],
+      "timers": [
+        "tonSyncStable",
+        "tonRampTimeout"
+      ],
+      "ledIds": [
+        "AI.2",
+        "AI.3",
+        "AQ.0"
+      ],
+      "description": "利用高溫地熱閃蒸氣推動轉子加速至 3000 RPM 同步轉速，驅動發電機輸出 4.5 MW 綠電"
+    },
+    {
+      "id": "cooling_tower_condenser",
+      "label": "冷凝器與頂部風扇冷卻水塔",
+      "category": "actuator",
+      "worldAnchor": [
+        1.6,
+        1.1,
+        -0.7
+      ],
+      "highlightRadius": 0.55,
+      "tags": [
+        "Q_CoolingFanRun",
+        "I_CoolingFanRunning",
+        "I_CoolingFanOverloadOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonAuxStabilize",
+        "tonAuxTimeout"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DI.4",
+        "DI.5"
+      ],
+      "description": "冷凝渦輪排氣建立背壓真空度，頂部強制抽風扇具接觸器運轉回饋與過載保護"
+    },
+    {
+      "id": "reinjection_pump",
+      "label": "熱水回注泵浦組",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.6,
+        0.35,
+        -0.9
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_ReinjPumpRun",
+        "Q_ReinjFlowPct",
+        "I_ReinjPumpRunning"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonAuxStabilize"
+      ],
+      "ledIds": [
+        "DQ.1",
+        "DI.6",
+        "AQ.1"
+      ],
+      "description": "將分離器鹵水與冷凝水加壓回注至地熱儲集層，維持地層壓力永續循環"
+    },
+    {
+      "id": "stepup_transformer_breaker",
+      "label": "升壓變壓器與併網斷路器",
+      "category": "actuator",
+      "worldAnchor": [
+        2.2,
+        0.7,
+        0.85
+      ],
+      "highlightRadius": 0.48,
+      "tags": [
+        "Q_GridBreakerClose",
+        "I_BreakerClosed",
+        "I_PowerMW"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonGenVerify",
+        "tonBreakerTimeout",
+        "tonSteadyPeriod"
+      ],
+      "ledIds": [
+        "DQ.3",
+        "DI.9"
+      ],
+      "description": "於渦輪達額定同步轉速後閉合高壓斷路器，將發電機電力升壓併入電網"
+    }
+  ],
+  "scene_id": "geothermal_flash_steam_plant",
+  "created_by": "gemini:gemini-4-carbon"
+}

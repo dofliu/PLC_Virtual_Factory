@@ -346,6 +346,8 @@ def _verify_stage2(
                         "ready", "full", "empty", "done", "complete", "hmi",
                         "running", "enable", "servoen", "servo_en", "power", "brake",
                         "outfeed", "retrieve", "unload_conv", "discharge_conv", "manual", "jog",
+                        "relief", "safety", "trip", "dump", "vent", "purge", "drain",
+                        "emergency", "bypass", "override",
                     )
                 ):
                     motion_actuators.append(entry.plc_tag)
