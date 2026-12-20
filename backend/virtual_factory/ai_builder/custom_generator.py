@@ -708,6 +708,7 @@ def generate_custom_production_line(
     model: str | None = None,
     user_st_code: str | None = None,
     rack_config: dict[str, Any] | None = None,
+    control_spec: dict[str, Any] | None = None,
     tags_csv: str | None = None,
     api_key: str | None = None,
     base_url: str | None = None,
@@ -730,6 +731,18 @@ def generate_custom_production_line(
     # STAGE 1A: IEC 61131-3 ST Program Generation & PLC_ST_Auto Static Check
     # =====================================================================
     has_user_st = bool(user_st_code and user_st_code.strip())
+    spec_prompt_block = ""
+    if control_spec:
+        from ..spec_studio.spec_service import recommend_rack_from_spec, spec_to_prompt_block
+
+        spec_prompt_block = spec_to_prompt_block(control_spec)
+        if not rack_config:
+            rack_config = recommend_rack_from_spec(control_spec)
+        emit(
+            "stage1a",
+            6,
+            f"已綁定控制規格：{control_spec.get('project', 'Control Spec')}（將執行極性 / 常數 / hardwired 一致性驗證）",
+        )
     parsed_rack: ParsedRackInfo | None = None
     if rack_config:
         parsed_rack = parse_plc_st_auto_rack(rack_config)
@@ -770,6 +783,8 @@ def generate_custom_production_line(
         st_errors: list[str] = []
         for attempt in range(3):
             prompt = f"請為以下全新工業產線撰寫完整可閉環運行的 IEC 61131-3 ST 程式：\n{req_clean}"
+            if spec_prompt_block:
+                prompt += f"\n\n{spec_prompt_block}"
             if attempt > 0:
                 stage1_repairs += 1
                 emit("stage1a", 14 + attempt * 3, f"ST 靜態檢查自動修復 (第 {attempt} 次)：{st_errors[0][:100]}")
@@ -804,6 +819,18 @@ def generate_custom_production_line(
                 if anti_errs:
                     st_errors = anti_errs
                     continue
+                if control_spec:
+                    from ..spec_studio.spec_service import check_st_against_spec
+
+                    sp_chk = check_st_against_spec(control_spec, st_code, profile="iec")
+                    sp_errs = [
+                        f"Line {i['line']}: {i['msg']}"
+                        for i in sp_chk.get("issues", [])
+                        if i.get("severity") == "error" and i.get("source") == "spec"
+                    ]
+                    if sp_errs:
+                        st_errors = sp_errs[:8]
+                        continue
                 meta = adp.load(st_code, scan_ms=10)
                 st_meta_summary = [{"name": m.name, "section": m.section, "type": m.type} for m in meta if m.section in ("input", "output")]
                 st_errors = []
@@ -902,6 +929,10 @@ def generate_custom_production_line(
         if rack_config:
             (staging_dir / "rack.json").write_text(
                 json.dumps(rack_config, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        if control_spec:
+            (staging_dir / "spec.json").write_text(
+                json.dumps(control_spec, ensure_ascii=False, indent=2), encoding="utf-8"
             )
         (staging_dir / "program.st").write_text(st_code, encoding="utf-8")
         (staging_dir / "wiring_map.json").write_text(

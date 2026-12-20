@@ -1,8 +1,22 @@
-# PLC Virtual Factory（虛擬工廠 3D 數位孿生模擬平台 v2.0）
+# PLC Studio — 規格設計 × 3D 虛擬試車一體化平台（v3.0）
 
-完全獨立的虛擬工廠數位孿生與驗證平台，透過**嚴格唯讀的 `PLCAdapter` 與 `hw_bridge.py`** 對接同層的 `PLC_ST_Auto`（`VirtualPLC`、`plc_st.checker`、S7-1200 E11 硬體與類比引擎），**絕不修改 `PLC_ST_Auto` 內任何檔案**。
+整合 **`PLC_ST_Auto`**（最新同步至 commit `5b055bd` · `vendor/plc_st_auto/`，含 E11 硬體型錄/類比引擎與 E13 控制規格模型）與 **`PLC_Virtual_Factory`**（Three.js 3D 數位孿生 × 四階段閉環 AI 建廠）之單一產品儲存庫。全程對上游 `PLC_ST_Auto` 維持 **100% 唯讀**。
 
-## 核心架構特色
+## 核心整合架構（Single Product, Clean Decoupled Core）
+
+1. **獨立自包含核心（`vendor/plc_st_auto/`）**：
+   - 內建 `plc_st` 完整套件（`VirtualPLC`、`checker`、`safety_lint`、`spec`、`rack`、`analog`、`export`、`hw/s7_1200` 40 款 Blender 貼圖與範例）。
+   - 日後 `PLC_ST_Auto` 有新功能時，只需執行單一唯讀同步指令即可升級：
+     ```powershell
+     python scripts/sync_plc_st_auto.py
+     ```
+2. **「規格與設計」工作區（E13 + E14 + E15 + E16）**：
+   - **AI 規格訪談草稿**（`/api/spec/draft`）：由客戶自然語言需求拆解單元、I/O 與極性、互鎖、安全責任與待確認問題（未指定數值一律強制標 `source: "tbd"`，杜絕瞎編），並確定性推薦 S7-1200 機架。
+   - **控制規格編輯與簽核鎖定**（Hash Lock）：完整度百分比、Q&A 回答與增量修訂（`/api/spec/refine`）、簽核雜湊（任何修改自動標示 `stale`）。
+   - **確定性驗證與 E14 派生資產**：ST ↔ 規格一致性/接點極性/hardwired 檢查、極性點位表 CSV、情境骨架與逐週期不變式 JSON、安全責任檢核卡、Authoritative Prompt 區塊。
+   - **一鍵多格式工業匯出**（`/api/export/bundle`）：支援 **Siemens SCL / PLCopen XML / Rockwell L5X / Mitsubishi GX / Omron Sysmac / IEC ST**（SCL/ST 自動附加安全責任註解）。
+   - **帶規格進入 3D 虛擬試車**：直接將控制規格、ST 與推薦機架交給四階段 AI 建廠管線，自動寫入 `spec.json` 並於階段 1A 強制通過極性與常數驗證。
+3. **「3D 虛擬試車」工作區**：
 
 1. **物理引擎與渲染完全分離**：後端以 50 Hz（20ms 物理 tick = 2 × 10ms `VirtualPLC` scan）輸出標準公制 3D JSON（`SceneState`），前端無縫支援 **Three.js WebGL 3D 實景** 與 **2D 工程視圖** 即時切換。
 2. **真實 S7-1200 多模組電控櫃（唯讀整合 `PLC_ST_Auto` E11）**：

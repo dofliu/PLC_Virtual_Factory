@@ -1,0 +1,293 @@
+"""AI Control Specification Interview & Spec-Driven ST Generator (E14 + E15).
+
+Core principle (aligned with PLC_ST_Auto U21 / U22):
+  - LLM helps decompose customer requests, suggest unit/IO structure, and draft open questions.
+  - LLM MUST NOT fabricate missing engineering setpoints/timeouts without marking `source: "tbd"`
+    and adding a corresponding question to `open_questions`.
+  - When generating ST from a spec, the authoritative CONTROL SPECIFICATION block is injected
+    and every retry validates against BOTH `plc_st.checker.check` AND `plc_st.spec.check_program`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from ..ai_builder.llm_client import LLMError, call_llm
+from .spec_service import (
+    check_st_against_spec,
+    recommend_rack_from_spec,
+    spec_to_prompt_block,
+    validate_spec,
+)
+
+
+_DRAFT_SPEC_SYSTEM = """你是資深工業自動化系統架構師，負責將「客戶建廠/產線需求」轉換為結構化的控制規格草稿（`spec_version: 1` JSON）。
+
+核心紀律（U21/U22 防幻覺原則）：
+1. 你只負責**拆解單元、規劃 I/O 點位與極性建議、找出缺口與列出待確認問題**，**絕對不可以替業主瞎編未指定的關鍵數值**。
+2. 任何客戶需求中**沒有明確給定**的設定值（setpoints.value）或逾時秒數（timeouts.seconds），必須填 `null` 並標記 `"source": "tbd"`，同時在 `open_questions` 新增一題清楚詢問業主！
+3. 若客戶需求中有明確寫出的數值（例如「額定轉速 3000 RPM」、「4.5 MW」、「滿架 6 格」），填該數值並標記 `"source": "user"`。
+4. 急停、光柵、超溫/超速跳脫等高風險保護，必須寫入 `safety_functions` 並標明 `responsibility`（`safety_relay` / `safety_plc` / `plc_backup`），急停輸入 `contact` 一律 `"NC"`、`fail_state` 一律 `"FALSE"`、`safety` 一律 `"hardwired"` 或 `"backup"`。
+5. `interlocks[].expr` 必須是合法的 IEC 61131-3 ST 布林運算式，且只引用該單元 `io` 內宣告的名稱（例如 `"estop_ok OR NOT pump"`、`"NOT (pump AND alarm_high)"`）。
+
+請只輸出一個 ```json ... ``` 區塊，格式如下：
+```json
+{
+  "spec_version": 1,
+  "project": "專案簡稱（繁體中文）",
+  "units": [
+    {
+      "name": "MainUnit",
+      "description": "單元控制目標說明（繁體中文）",
+      "io": [
+        {
+          "name": "I_StartPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "address": "%I0.0",
+          "comment": "啟動按鈕",
+          "contact": "NO",
+          "active": "按下啟動",
+          "fail_state": "",
+          "safety": "none"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "address": "%I0.1",
+          "comment": "急停迴路",
+          "contact": "NC",
+          "active": "急停未按下(迴路正常)",
+          "fail_state": "FALSE",
+          "safety": "hardwired",
+          "role": "stop"
+        }
+      ],
+      "setpoints": [
+        {"name": "TARGET_TEMP", "value": null, "unit": "°C", "hysteresis": null, "source": "tbd", "comment": "目標溫度"}
+      ],
+      "timeouts": [
+        {"name": "START_TIMEOUT", "seconds": null, "source": "tbd", "comment": "啟動逾時"}
+      ],
+      "sequences": [
+        {"name": "自動啟動順序", "steps": ["安全迴路正常", "啟動輔助設備", "進入穩態運轉"]}
+      ],
+      "interlocks": [
+        {"name": "急停時停止主設備", "expr": "I_EStopOk OR NOT Q_MainRun", "source": "user"}
+      ],
+      "safety_functions": [
+        {"name": "急停保護", "description": "急停按鈕經安全繼電器切斷主電源", "responsibility": "safety_relay", "io": ["I_EStopOk"]}
+      ],
+      "open_questions": [
+        {"id": "Q1", "question": "請問目標溫度設定值與回差(°C)為何？", "answer": ""}
+      ]
+    }
+  ]
+}
+```
+"""
+
+_REFINE_SPEC_SYSTEM = """你是資深工業自動化系統架構師。請依據「現有控制規格 JSON」、「使用者對待確認問題的回答」與「額外修訂指示」，更新該份 `spec_version: 1` JSON。
+規則：
+1. 保留所有未被修改的單元、點位與互鎖；當使用者回答某個數值/極性問題時，更新對應 `setpoints`/`timeouts`/`io` 欄位，將 `source` 改為 `"user"`，並把該回答填回對應的 `open_questions[].answer`。
+2. 若使用者提出加站、加感測器、加邏輯或改安全責任，直接於原架構上增量擴充 `io`、`sequences`、`interlocks` 與 `safety_functions`。
+3. 絕不可擅自移除現有急停/安全互鎖，也不得編造未回答的數值（仍未知者維持 `null` + `"source": "tbd"`）。
+4. 只輸出一個完整更新後的 ```json ... ``` 區塊，不含 signoff 欄位。
+"""
+
+_ST_FROM_SPEC_SYSTEM = """你是資深 Siemens S7-1200 / IEC 61131-3 ST 工程師。
+請嚴格依據提供的 CONTROL SPECIFICATION 撰寫一份零錯誤、可直接通過 `PLC_ST_Auto` 靜態檢查、工控安全檢查與控制規格一致性檢查的 ST 程式。
+
+強制規則：
+1. 只輸出一個 ```st ... ``` 程式碼區塊，必須包含 `PROGRAM <UnitName> ... END_PROGRAM`。
+2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單。
+3. **所有 setpoints / timeouts** 必須宣告為 `VAR CONSTANT` 並使用規格確切數值（若標為 TBD，使用保守安全預設值並於註解註記 `(* TBD *)`）。
+4. **接點極性絕對不可寫反**：NC 接點（如 `I_EStopOk`, `I_StopOk`, `overflow_ok`）為 `FALSE` 時代表觸發/斷線/停機；運轉自保持條件寫 `AND I_EStopOk`，停止分支寫 `IF NOT I_EStopOk THEN ...`。
+5. 每個獨立延時步驟必須使用獨立的 `TON` 實例，且**所有 `TON` / `CTU` / `R_TRIG` 呼叫必須放在 `IF`/`CASE` 分支之外**（確保每掃描週期都被執行，避免 `safety:` 警告）。
+6. 禁止對 `safety=hardwired` 的輸出寫入。
+7. 檔頭附上精簡的 `(* ASSUMPTIONS: ... *)` 註解區塊。
+"""
+
+
+def _extract_json(text: str) -> dict[str, Any]:
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE)
+    raw = m.group(1).strip() if m else text.strip()
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start >= 0 and end > start:
+        raw = raw[start : end + 1]
+    return json.loads(raw)
+
+
+def _extract_st(text: str) -> str:
+    blocks = re.findall(r"```[a-zA-Z0-9_-]*\s*([\s\S]*?)```", text)
+    for b in blocks:
+        if "PROGRAM" in b.upper() and "END_PROGRAM" in b.upper():
+            return b.strip()
+    raw = text.strip()
+    if "PROGRAM" in raw.upper() and "END_PROGRAM" in raw.upper():
+        return raw
+    return blocks[0].strip() if blocks else raw
+
+
+def _enforce_tbd_sources(spec: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic anti-hallucination guard: any value missing a valid source becomes tbd."""
+    spec.setdefault("spec_version", 1)
+    spec.pop("signoff", None)
+    for u in spec.get("units") or []:
+        for sp_item in u.get("setpoints") or []:
+            src = str(sp_item.get("source") or "").strip().lower()
+            if src not in ("user", "doc", "tbd"):
+                sp_item["source"] = "tbd"
+            if sp_item.get("value") is None:
+                sp_item["source"] = "tbd"
+        for t_item in u.get("timeouts") or []:
+            src = str(t_item.get("source") or "").strip().lower()
+            if src not in ("user", "doc", "tbd"):
+                t_item["source"] = "tbd"
+            if t_item.get("seconds") is None:
+                t_item["source"] = "tbd"
+        for il in u.get("interlocks") or []:
+            src = str(il.get("source") or "").strip().lower()
+            if src not in ("user", "doc", "tbd"):
+                il["source"] = "tbd"
+    return spec
+
+
+def draft_spec_from_requirement(
+    *,
+    requirement: str,
+    provider: str = "openai",
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """E15: Draft a structured control specification JSON + S7-1200 rack suggestion from customer text."""
+    req_clean = (requirement or "").strip()
+    if not req_clean:
+        raise LLMError("請先輸入客戶需求或產線/廠區描述。")
+    resp = call_llm(
+        provider=provider,
+        model=model,
+        system_prompt=_DRAFT_SPEC_SYSTEM,
+        user_prompt=f"請將以下客戶需求拆解並建立 `spec_version: 1` 控制規格草稿（未指定的數值一律標 null + tbd 並列入 open_questions）：\n\n{req_clean}",
+        api_key=api_key,
+        base_url=base_url,
+        max_tokens=8192,
+        temperature=0.15,
+    )
+    parsed = _enforce_tbd_sources(_extract_json(resp.text))
+    result = validate_spec(parsed)
+    result["provider"] = resp.provider
+    result["model"] = resp.model
+    result["elapsed_s"] = resp.elapsed_s
+    return result
+
+
+def refine_spec_with_answers(
+    *,
+    spec: dict[str, Any],
+    answers: dict[str, str] | None = None,
+    instruction: str = "",
+    provider: str = "openai",
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """E15: Apply human Q&A answers and/or incremental spec revision instructions."""
+    import copy
+
+    working = copy.deepcopy(spec)
+    ans_map = {str(k).strip(): str(v).strip() for k, v in (answers or {}).items() if str(v).strip()}
+    if ans_map:
+        for u in working.get("units") or []:
+            for q in u.get("open_questions") or []:
+                qid = str(q.get("id") or "")
+                if qid in ans_map:
+                    q["answer"] = ans_map[qid]
+
+    user_prompt = (
+        f"=== 現有控制規格 JSON ===\n{json.dumps(working, ensure_ascii=False, indent=2)}\n\n"
+        f"=== 使用者回答 ===\n{json.dumps(ans_map, ensure_ascii=False, indent=2)}\n\n"
+        f"=== 額外修改指示（加站 / 加點位 / 調整邏輯 / 安全責任）===\n{instruction.strip() or '（請根據使用者回答更新對應的設定值、逾時與來源為 user）'}\n"
+    )
+    resp = call_llm(
+        provider=provider,
+        model=model,
+        system_prompt=_REFINE_SPEC_SYSTEM,
+        user_prompt=user_prompt,
+        api_key=api_key,
+        base_url=base_url,
+        max_tokens=8192,
+        temperature=0.15,
+    )
+    parsed = _enforce_tbd_sources(_extract_json(resp.text))
+    result = validate_spec(parsed)
+    result["provider"] = resp.provider
+    result["model"] = resp.model
+    result["elapsed_s"] = resp.elapsed_s
+    return result
+
+
+def generate_st_from_spec(
+    *,
+    spec: dict[str, Any],
+    unit_name: str | None = None,
+    provider: str = "openai",
+    model: str | None = None,
+    profile: str = "siemens-s7-1200",
+    api_key: str | None = None,
+    base_url: str | None = None,
+    max_repairs: int = 2,
+) -> dict[str, Any]:
+    """E14: Generate IEC 61131-3 ST strictly from a control specification with self-repair."""
+    prompt_block = spec_to_prompt_block(spec, unit_name)
+    base_prompt = f"{prompt_block}\n\nTarget profile: {profile}\n請產出完整可通過靜態檢查、安全檢查與規格一致性檢查的 ST 程式碼。"
+    last_code = ""
+    last_check: dict[str, Any] = {"ok": False, "issues": []}
+    actual_model = model
+    actual_provider = provider
+    repairs = 0
+
+    for attempt in range(max_repairs + 1):
+        prompt = base_prompt
+        if attempt > 0:
+            repairs += 1
+            err_lines = [
+                f"- [{i['severity']} Line {i['line']}] {i['msg']}"
+                for i in last_check.get("issues", [])
+                if i.get("severity") == "error"
+            ]
+            prompt = (
+                f"{base_prompt}\n\n前一次產出的 ST 檢查失敗，請逐項修正：\n"
+                + "\n".join(err_lines[:15])
+                + f"\n\n前一次 ST：\n```st\n{last_code}\n```"
+            )
+        resp = call_llm(
+            provider=provider,
+            model=actual_model,
+            system_prompt=_ST_FROM_SPEC_SYSTEM,
+            user_prompt=prompt,
+            api_key=api_key,
+            base_url=base_url,
+            max_tokens=8192,
+            temperature=0.15,
+        )
+        actual_model = resp.model
+        actual_provider = resp.provider
+        last_code = _extract_st(resp.text)
+        last_check = check_st_against_spec(spec, last_code, unit_name=unit_name, profile=profile)
+        if last_check["ok"]:
+            break
+
+    return {
+        "st_code": last_code,
+        "check": last_check,
+        "repairs": repairs,
+        "provider": actual_provider,
+        "model": actual_model,
+        "recommended_rack": recommend_rack_from_spec(spec),
+    }

@@ -1,0 +1,790 @@
+"""python -m plc_st run file.st --cycles N --set x=1 --at 3:y=0 --trace out.csv
+python -m plc_st tags points.csv   # 輸出 VAR 宣告
+`pip install .` 後同樣的指令可用 `plc-st run …`(pyproject.toml 的 console script)。"""
+import argparse
+import csv
+import json
+import os
+import re
+import sys
+import time
+
+from . import __version__
+from .checker import check
+from .llm import UsageMeter, get_provider, generate_checked
+from .rag import VectorStore
+from .coverage import summary_lines as coverage_lines
+from .feedback import FeedbackModel, rules_of
+from .scenario import LONG_CYCLES, failures, long_run_line, run_scenario_full
+from .interpreter import VirtualPLC, STError
+from .profiles import PROFILES, get_profile
+from .tags import tags_to_var_blocks, validate_tags
+
+
+def parse_value(s):
+    low = s.lower()
+    if low in ("true", "false"):
+        return low == "true"
+    try:
+        return int(s)
+    except ValueError:
+        pass
+    try:
+        return float(s)
+    except ValueError:
+        # T#5s / TOD#08:00:00 / D#2026-11-30、列舉 RUN / E_State#RUN:由虛擬 PLC 依變數型別解析
+        if "#" in s or re.fullmatch(r"[A-Za-z_]\w*(?:\.\w+)?", s):
+            return s
+        raise
+
+
+def parse_assign(s, with_cycle=False):
+    cycle = 0
+    if with_cycle:
+        c, _, s = s.partition(":")
+        cycle = int(c)
+    name, eq, val = s.partition("=")
+    if not eq:
+        raise STError(f"bad assignment {s!r}, expected name=value")
+    return cycle, name.strip(), parse_value(val.strip())
+
+
+def run(args):
+    with open(args.file, encoding="utf-8") as f:
+        plc = VirtualPLC(f.read(), scan_ms=args.scan_ms, profile=args.profile)
+    events = [parse_assign(a) for a in args.set] + [parse_assign(a, True) for a in args.at]
+    fbm = FeedbackModel(plc, [], "feedback")
+    if args.feedback:  # E7 設備回授規則:JSON 規則清單,或含 "feedback" 的情境檔
+        with open(args.feedback, encoding="utf-8") as f:
+            try:
+                spec = json.load(f)
+            except json.JSONDecodeError as e:
+                raise STError(f"bad feedback JSON: {e}")
+        fbm = FeedbackModel(plc, rules_of(spec), "feedback").start()
+        for c, n, v in events:
+            rule = fbm.driven(n)
+            if rule:
+                raise STError(f"{n} is driven by feedback rule {rule!r}; it cannot be set")
+    cols = list(plc.snapshot())
+    rows = []
+    for cyc in range(args.cycles):
+        for c, n, v in events:
+            if c == cyc:
+                plc.set_input(n, v)
+        plc.scan(1)
+        rows.append([plc.cycles, plc.time_ms] + [plc.snapshot()[k] for k in cols])
+        fbm.after_scan()
+    out = open(args.trace, "w", newline="", encoding="utf-8") if args.trace else sys.stdout
+    w = csv.writer(out)
+    w.writerow(["cycle", "time_ms"] + cols)
+    w.writerows(rows)
+    if args.trace:
+        out.close()
+    return 0
+
+
+def gen(args):
+    price = _price(args.price) if args.price else None  # 先驗證,格式錯誤時不呼叫 LLM
+    req = args.requirement
+    if req.startswith("@"):
+        with open(req[1:], encoding="utf-8") as f:
+            req = f.read()
+    tags = ""
+    if args.tags:
+        with open(args.tags, encoding="utf-8-sig") as f:
+            text = f.read()
+        validate_tags(text)  # U2:點位表有錯誤時不呼叫 LLM
+        tags = tags_to_var_blocks(text)
+    prov = get_provider(args.provider, model=args.model, base_url=args.base_url, max_tokens=args.max_tokens)
+    ctx = None
+    if args.index:
+        ctx = VectorStore.load(args.index).context(req, args.top_k)
+        if not ctx:
+            print("warning: RAG found no relevant passages", file=sys.stderr)
+    scenario = None
+    if args.scenario:
+        with open(args.scenario, encoding="utf-8") as f:
+            scenario = f.read()
+    meter = UsageMeter(prov)
+    try:
+        code, issues, rounds = generate_checked(prov, req, tags, args.profile, ctx, args.max_rounds, scenario)
+    finally:  # U3a:失敗(例:回應被截斷)前已呼叫的 token 也已計費,一併列出
+        if meter.calls:
+            print(usage_line(meter.totals(), price), file=sys.stderr)
+    if rounds:
+        print(f"info: auto-repair used {rounds} round(s)", file=sys.stderr)
+    for i in issues:
+        print(i, file=sys.stderr)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(code)
+    else:
+        sys.stdout.write(code)
+    return 1 if any(i.severity == "error" for i in issues) else 0
+
+
+def _price(text):
+    """--price 輸入,輸出(USD / 百萬 token,依官方價目自行填入)→ (float, float)。"""
+    pin, sep, pout = text.partition(",")
+    try:
+        p = (float(pin), float(pout))
+    except ValueError:
+        p = None
+    if not sep or p is None or min(p) < 0:
+        raise STError(f"--price must be INPUT,OUTPUT in USD per million tokens (e.g. 3,15), got {text!r}")
+    return p
+
+
+def usage_line(u, price=None):
+    """U3a:`info: tokens 輸入 1,234 / 輸出 567(2 次呼叫)· 估算 $0.0122`;服務端未回報用量時明確說明。"""
+    if not u.get("reported"):
+        return f"info: tokens 未回報({u['calls']} 次呼叫;此服務的回應沒有附 token 用量)"
+    s = (f"info: tokens 輸入 {u['input_tokens']:,} / 輸出 {u['output_tokens']:,}({u['calls']} 次呼叫"
+         + (f",其中 {u['calls'] - u['reported']} 次未回報用量" if u["reported"] < u["calls"] else "") + ")")
+    if price:
+        s += f" · 估算 ${(u['input_tokens'] * price[0] + u['output_tokens'] * price[1]) / 1e6:.4f}"
+    return s
+
+
+NON_LOCAL_WARNING = ("警告:Web UI 沒有登入驗證,任何連得到此位址的人都能使用;若伺服器環境變數設有 LLM API 金鑰,"
+                     "他人也能用它呼叫 LLM。請只在信任的網路使用,Docker 建議 -p 127.0.0.1:8765:8765。")
+
+
+def _prog():
+    """`pip install .` 後的指令名為 plc-st;原始碼執行時為 python -m plc_st。"""
+    name = os.path.basename(sys.argv[0] or "")
+    return "plc-st" if name.startswith("plc-st") else "python -m plc_st"
+
+
+def test_cmd(a):
+    """plc-st test:情境結果 + CASE 狀態覆蓋率(E4);--require-coverage 未達門檻時 exit 1。"""
+    if a.require_coverage is not None and not 0 <= a.require_coverage <= 100:
+        raise STError("--require-coverage must be between 0 and 100")
+    with open(a.file, encoding="utf-8") as f:
+        src = f.read()
+    if a.pou:  # E8a:FB / FUNCTION 單元測試(自動產生測試外殼,情境用 FB 的參數名稱)
+        from .workspace import harness
+        src = harness(src, a.pou)
+    analog = None
+    if getattr(a, "rack", None):  # E11 H4:機架組態的類比量程 → 情境可寫工程值 / 斷線
+        from .parser import parse
+        from .rack import addressing_for, analog_map, build
+        with open(a.rack, encoding="utf-8-sig") as f:
+            rk = build(f.read())
+        analog = analog_map(rk, parse(src), addressing_for(a.profile) if a.profile else "s7")
+    with open(a.scenario, encoding="utf-8") as f:
+        t0 = time.monotonic()
+        res = run_scenario_full(src, f.read(), profile=a.profile, fast=not a.no_fast, analog=analog)
+        secs = time.monotonic() - t0
+    fails, cov, ff = failures(res["steps"]), res["coverage"], res["fast_forward"]
+    low = (a.require_coverage is not None and cov["percent"] is not None
+           and cov["percent"] < a.require_coverage)
+    if a.json:
+        print(json.dumps({"passed": not fails, "failures": fails, "coverage": cov, "steps": res["steps"],
+                          "fast_forward": ff, "feedback": res["feedback"], "analog": res["analog"]},
+                         ensure_ascii=False, indent=1, default=str))
+        return 1 if fails or low else 0
+    if ff["cycles"] >= LONG_CYCLES:  # E6 長時程情境:印出模擬時間與快轉統計(短情境輸出與之前相同)
+        print(long_run_line(ff, res["steps"][-1]["t_ms"] if res["steps"] else 0, secs))
+    if res["feedback"]:  # E7:有設備回授規則時印出規則數與觸發次數
+        print(feedback_line(res["feedback"]))
+    if res["analog"]:  # E11 H4:類比通道量程 / 工程值
+        print("類比通道:" + ";".join(f"{n} {d}" for n, d in res["analog"].items()))
+    for x in fails:
+        if "cycle" in x:
+            print(f"FAIL step {x['step']}: {x['var']} violated at cycle {x['cycle']}")
+        else:
+            got = x.get("actual_text", x["actual"])  # 列舉變數顯示成員名稱
+            print(f"FAIL step {x['step']}: {x['var']} expected {x['expected']!r} got {got!r}")
+    print("PASS" if not fails else f"{len(fails)} failure(s)")
+    if cov["total"] or a.require_coverage is not None:
+        for line in coverage_lines(cov):
+            print(line)
+    if low:
+        print(f"FAIL coverage: {cov['percent']:g}% < {a.require_coverage:g}%")
+    return 1 if fails or low else 0
+
+
+def scenario_brief(res):
+    """`單元情境 PASS 4/4 · CASE 3/3(100%)`(E8a 工作區每個 POU 的結果摘要)。"""
+    if not res:
+        return ""
+    steps, fails, cov = res["steps"], failures(res["steps"]), res["coverage"]
+    s = f"情境 PASS {len(steps)}/{len(steps)}" if not fails else f"情境 {len(fails)} 項不符"
+    if cov["total"]:
+        s += f" · CASE {cov['covered']}/{cov['total']}({cov['percent']:g}%)"
+    return s
+
+
+def workspace_cmd(a):
+    """plc-st workspace:依工作區 JSON 逐一產生 / 驗證 POU(FB 先、PROGRAM 最後),全部通過後合併輸出。"""
+    from .workspace import KIND_WORD, generate_workspace, load_workspace
+    spec, pous = load_workspace(a.file)
+    profile = a.profile or spec.get("profile") or "iec"
+    get_profile(profile)
+    tags = ""
+    if spec.get("tags_text"):
+        validate_tags(spec["tags_text"])
+        tags = tags_to_var_blocks(spec["tags_text"])
+    price = _price(a.price) if a.price else None
+    need_llm = any(isinstance(p, dict) and not p.get("code") for p in pous)
+    prov = (get_provider(a.provider, model=a.model, base_url=a.base_url, max_tokens=a.max_tokens)
+            if need_llm else None)
+    ctx = None
+    if a.index:
+        store = VectorStore.load(a.index)
+        ctx = lambda req: store.context(req, a.top_k)  # noqa: E731
+    max_rounds = a.max_rounds if a.max_rounds is not None else int(spec.get("max_rounds", 3))
+    total = len(pous)
+    done = [0]
+
+    def on_event(ev):
+        if ev["type"] != "pou_done" or a.json:
+            return
+        done[0] += 1
+        ne = sum(i.severity == "error" for i in ev["issues"])
+        src = "既有程式" if ev["source"] == "given" else "LLM 產生"
+        word = KIND_WORD[ev["kind"]]
+        parts = [f"修正 {ev['rounds']} 輪"] if ev["rounds"] else []
+        parts.append(f"check {ne} error / {len(ev['issues']) - ne} warning")
+        if ev["scenario"]:
+            parts.append(("單元" if ev["kind"] != "program" else "整合") + scenario_brief(ev["scenario"]))
+        mark = "✘" if ne else "✔"
+        print(f"[{done[0]}/{total}] {mark} {word} {ev['name']}({src})· " + " · ".join(parts), file=sys.stderr)
+        for i in ev["issues"]:
+            print(f"    {i}", file=sys.stderr)
+
+    meter = UsageMeter(prov) if prov else None
+    try:
+        res = generate_workspace(prov, pous, tags, profile, ctx, max_rounds, on_event)
+    finally:
+        if meter and meter.calls:
+            print(usage_line(meter.totals(), price), file=sys.stderr)
+    if a.out_dir:
+        os.makedirs(a.out_dir, exist_ok=True)
+        for r in res["pous"]:
+            with open(os.path.join(a.out_dir, f"{r['name']}.st"), "w", encoding="utf-8") as f:
+                f.write(r["code"])
+    if a.json:
+        out = {"ok": res["ok"], "failed": res["failed"], "code": res["code"],
+               "issues": [str(i) for i in res["issues"]],
+               "pous": [{**{k: r[k] for k in ("kind", "name", "source", "code", "rounds")},
+                         "issues": [str(i) for i in r["issues"]],
+                         "scenario": None if not r["scenario"] else
+                         {"passed": not failures(r["scenario"]["steps"]), "failures": failures(r["scenario"]["steps"]),
+                          "coverage": r["scenario"]["coverage"]}} for r in res["pous"]]}
+        print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        return 0 if res["ok"] else 1
+    if not res["ok"]:
+        print(f"工作區中止:{res['failed']} 驗證未通過(修正輪數用完),後續 POU 未產生", file=sys.stderr)
+        return 1
+    for i in res["issues"]:
+        print(i, file=sys.stderr)
+    n = res["code"].count("\n")
+    print(f"工作區完成:{len(res['pous'])} 個 POU 已驗證,合併 {n} 行" + (f" → {a.output}" if a.output else ""),
+          file=sys.stderr)
+    if a.output:
+        with open(a.output, "w", encoding="utf-8") as f:
+            f.write(res["code"])
+    else:
+        sys.stdout.write(res["code"])
+    return 1 if any(i.severity == "error" for i in res["issues"]) else 0
+
+
+def merge_cmd(a):
+    """plc-st merge:多個 POU 檔合併成一份(依相依順序:TYPE / FB / FUNCTION 在前、PROGRAM 最後)並檢查。"""
+    from .workspace import merge
+    srcs = []
+    for path in a.files:
+        with open(path, encoding="utf-8") as f:
+            srcs.append((os.path.basename(path), f.read()))
+    code = merge(srcs)
+    issues = check(code, a.profile)
+    for i in issues:
+        print(i, file=sys.stderr)
+    if a.output:
+        with open(a.output, "w", encoding="utf-8") as f:
+            f.write(code)
+        print(f"merged {len(srcs)} file(s) -> {a.output}", file=sys.stderr)
+    else:
+        sys.stdout.write(code)
+    return 1 if any(i.severity == "error" for i in issues) else 0
+
+
+def asm_count(path):
+    from .assumptions import extract
+    with open(path, encoding="utf-8") as f:
+        return len(extract(f.read()))
+
+
+def assumptions_cmd(a):
+    """E10(U7):`plc-st assumptions prog.st [--json]` 列出現場假設(資訊性質,一律 exit 0)。"""
+    from .assumptions import summary
+    with open(a.file, encoding="utf-8") as f:
+        s = summary(f.read())
+    if a.json:
+        print(json.dumps(s, ensure_ascii=False, indent=1))
+        return 0
+    if not s["items"]:
+        print("程式中沒有假設註解。建議在檔頭以 (* ASSUMPTIONS: - … *) 列出停止鈕 NO / NC、急停迴路、"
+              "感測器極性、換相死區等程式依賴的現場條件,匯出前逐項確認。")
+        return 0
+    print(f"現場電氣 / 接線假設 {s['count']} 項(上機前請逐項到現場確認接線與設定):")
+    for x in s["items"]:
+        print(f"  [ ] 第 {x['line']} 行  {x['text']}")
+    return 0
+
+
+def hw_rack_cmd(a):
+    """E11 H2:`plc-st hw check rack.json [--tags points.csv]`、`plc-st hw assign rack.json --tags points.csv [-o]`;
+    E11 H5:`plc-st hw sheet rack.json [-o sheet.md]`。"""
+    from .rack import assign, build, format_rack, format_tags, report, sheet
+    with open(a.rack, encoding="utf-8-sig") as f:
+        rack = build(f.read())
+    if a.hw_cmd == "sheet":
+        md = sheet(rack, a.rack)
+        if a.output:
+            with open(a.output, "w", encoding="utf-8", newline="\n") as f:
+                f.write(md)
+            print(f"wrote {a.output}", file=sys.stderr)
+        else:
+            sys.stdout.write(md)
+        return 0
+    text = None
+    if a.tags:
+        with open(a.tags, encoding="utf-8-sig") as f:
+            text = f.read()
+    if a.hw_cmd == "assign":
+        if rack.summary()["errors"]:
+            sys.stderr.write(format_rack(rack, a.rack))
+            raise STError("機架組態有錯誤,請先修正再配置位址")
+        out, done, skipped = assign(rack, text, a.addressing)
+        for ln, name, addr, ch in done:
+            print(f"  line {ln}: {name} → {addr}({ch})", file=sys.stderr)
+        for ln, name, why in skipped:
+            print(f"  line {ln}: {name} 未配置:{why}", file=sys.stderr)
+        print(f"已配置 {len(done)} 個點位、未配置 {len(skipped)} 個(機架 {rack.cpu['id']} + {len(rack.places) - 1} 個模組)",
+              file=sys.stderr)
+        if a.output:
+            with open(a.output, "w", encoding="utf-8", newline="") as f:
+                f.write(out)
+            print(f"wrote {a.output}", file=sys.stderr)
+        else:
+            sys.stdout.write(out)
+        return 0
+    rep = report(rack, text, a.addressing)
+    if a.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=1))
+    else:
+        sys.stdout.write(format_rack(rack, a.rack, a.addressing))
+        if text is not None:
+            sys.stdout.write(format_tags(rep["tags"], a.tags))
+    tags = rep.get("tags") or {}
+    if rep["rack"]["errors"] or tags.get("errors"):
+        return 1
+    warned = len(rack.issues) > rep["rack"]["errors"] or tags.get("issues")
+    return 1 if a.strict and warned else 0
+
+
+def hw_cmd(a):
+    """E11 H1:`plc-st hw list [--type cpu|sm|sb] [--json]`、`plc-st hw show 型號 [--slot N] [--json]`。"""
+    if a.hw_cmd in ("check", "assign", "sheet"):
+        return hw_rack_cmd(a)
+    from .hwcatalog import format_list, format_show, load, show_data
+    cat = load()
+    if a.hw_cmd == "list":
+        if a.json:
+            ents = [e for e in cat.entries if a.type in (None, e["type"])]
+            print(json.dumps({"catalog": cat.name, "title": cat.title, "profile": cat.profile,
+                              "verified": cat.data["verified"], "source": cat.source_line(),
+                              "cpus": [e for e in ents if e["type"] == "cpu"],
+                              "modules": [e for e in ents if e["type"] != "cpu"],
+                              "positions": cat.data["positions"], "analog_ranges": cat.ranges},
+                             ensure_ascii=False, indent=1))
+        else:
+            sys.stdout.write(format_list(cat, a.type))
+        return 0
+    e = cat.find(a.model)
+    if a.json:
+        print(json.dumps(show_data(cat, e, a.slot), ensure_ascii=False, indent=1))
+    else:
+        sys.stdout.write(format_show(cat, e, a.slot))
+    return 0
+
+
+def feedback_line(rules):
+    """`設備回授 2 條規則 · 觸發 6 次(煞車放開 4、夾爪到位 2)· 結束時停用:煞車放開`。"""
+    n = sum(x["fires"] for x in rules)
+    s = f"設備回授 {len(rules)} 條規則 · 觸發 {n} 次(" + "、".join(f"{x['name']} {x['fires']}" for x in rules) + ")"
+    off = [x["name"] for x in rules if not x["enabled"]]
+    return s + (f"· 結束時停用:{'、'.join(off)}" if off else "")
+
+
+def build_parser():
+    """指令列 parser(D2:手冊的指令範例以它逐行解析,確保文件裡的旗標都存在)。"""
+    p = argparse.ArgumentParser(prog=_prog(), description="PLC Structured Text(IEC 61131-3)產生、檢查、模擬、情境測試與多廠牌匯出")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="在虛擬 PLC 執行 ST 並輸出每週期 trace(CSV)")
+    r.add_argument("file")
+    r.add_argument("--cycles", type=int, default=10)
+    r.add_argument("--scan-ms", type=int, default=10)
+    r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="第 0 週期前設定")
+    r.add_argument("--at", action="append", default=[], metavar="CYCLE:NAME=VALUE", help="指定週期前設定")
+    r.add_argument("--profile", default="iec", help="廠牌 profile(見 `profiles` 指令)")
+    r.add_argument("--trace", help="寫入 CSV 檔(預設 stdout)")
+    r.add_argument("--feedback", metavar="JSON", help="設備回授規則(JSON 規則清單,或含 \"feedback\" 的情境檔)")
+    c = sub.add_parser("check", help="靜態檢查 ST(未宣告變數、型別、輸入被寫入、廠牌型別限制)")
+    c.add_argument("file")
+    c.add_argument("--profile", help="廠牌 profile(預設 iec;指定 --rack 時預設為機架的 profile,例 siemens-s7-1200)")
+    c.add_argument("--rack", metavar="JSON", help="機架組態(E11 H2):AT 位址與機架模組通道交叉檢查,警告以 hw: 開頭")
+    c.add_argument("--spec", metavar="JSON", help="控制規格(E13):程式與規格一致(I/O 宣告、設定值 / 逾時常數、停止輸入極性、"
+                                                  "hardwired 輸出),訊息以 spec 開頭")
+    c.add_argument("--unit", help="與 --spec 一起用:規格中的單元名稱(預設依 POU 名稱對應)")
+    sp = sub.add_parser("spec", help="控制規格(E13):完整度檢查、簽核、轉成點位表")
+    sps = sp.add_subparsers(dest="spec_cmd", required=True)
+    spc = sps.add_parser("check", help="規格完整度:TBD / 沒有來源的數值、互鎖引用不存在的點位、安全功能責任、NC 輸入斷線狀態"
+                                       "→ 完整度百分比與待補清單;規格有錯 exit 1(--strict:未達 100% 也 exit 1)")
+    spc.add_argument("file")
+    spc.add_argument("--json", action="store_true", help="輸出 JSON")
+    spc.add_argument("--strict", action="store_true", help="完整度未達 100% 或簽核失效時 exit 1")
+    sps_ = sps.add_parser("sign", help="簽核:寫入 signoff(姓名、日期、規格內容雜湊);規格之後再改變,簽核即失效")
+    sps_.add_argument("file")
+    sps_.add_argument("--by", required=True, help="簽核人")
+    sps_.add_argument("--date", help="日期(預設今天,YYYY-MM-DD)")
+    sps_.add_argument("-o", "--output", help="輸出檔(預設覆寫原檔)")
+    spt = sps.add_parser("tags", help="單元的 io → 點位表 CSV(含 contact / active / fail_state / safety 欄位)")
+    spt.add_argument("file")
+    spt.add_argument("--unit", help="單元名稱(規格只有一個單元時可省略)")
+    spt.add_argument("-o", "--output", help="輸出 CSV 檔(預設 stdout)")
+    t = sub.add_parser("tags", help="CSV 點位表 → VAR 宣告,或以 --format 匯出各廠牌標籤表")
+    t.add_argument("file")
+    t.add_argument("--format", help="tia(xlsx)|logix(CSV)|gxworks|sysmac|codesys(GVL);省略則輸出 VAR 宣告")
+    t.add_argument("-o", "--output", help="輸出檔(tia 必填,因為是 xlsx 二進位)")
+    t.add_argument("--addressing", choices=["iec", "s7"],
+                   help="點位表位址的定址:iec(預設,%%QW2=第 2 個 word)| s7(%%QW2=位元組 2;指定 --rack 時預設);"
+                        "匯出時換成目標廠牌定址")
+    t.add_argument("--logix-slots", help="logix:為 BOOL 位元位址建立 ALIAS,例 I=1,Q=2 → Local:1:I.Data.n")
+    t.add_argument("--rack", metavar="JSON",
+                   help="機架組態(E11 H5,搭配 --format tia):沒有位址的 BOOL 輸入 / 輸出依機架配置到空的 DI / DQ 通道"
+                        "(同 hw assign)、類比點註解附量程與工程值、位址與機架交叉檢查(hw: 警告);其他格式只提醒沒有套用")
+    g = sub.add_parser("generate", help="呼叫 LLM 產生 ST,並以靜態檢查驗證(輸出到 stdout 或 -o)")
+    g.add_argument("requirement", help="需求文字,或 @檔案 讀取")
+    g.add_argument("--provider", default="ollama", help="gemini|openai|claude|ollama|mock(離線示範)")
+    g.add_argument("--model")
+    g.add_argument("--base-url")
+    g.add_argument("--tags", help="CSV 點位表")
+    g.add_argument("--profile", default="iec")
+    g.add_argument("--index", help="RAG 索引檔(`index` 指令建立),檢索結果注入 prompt")
+    g.add_argument("--top-k", type=int, default=4)
+    g.add_argument("--max-rounds", type=int, default=3, help="check 有 error 時回饋 LLM 修正的最大次數(0=不修正)")
+    g.add_argument("--max-tokens", type=int, metavar="N",
+                   help="LLM 單次回應的輸出 token 上限(Claude 預設 16384,其他 provider 預設沿用服務端設定);回應被截斷時調高")
+    g.add_argument("--scenario", help="情境腳本 JSON;check 通過後在虛擬 PLC 驗證,不符則回饋 LLM 修正")
+    g.add_argument("--price", metavar="IN,OUT",
+                   help="估算費用:輸入,輸出 USD/百萬 token(依官方價目自行填入,例 3,15);結束時與 token 用量一起印出")
+    g.add_argument("-o", "--output")
+    s = sub.add_parser("test", help="以情境腳本(JSON:輸入時序+預期輸出)驗證 ST;有不符則 exit 1;結束後列出 CASE 狀態覆蓋率")
+    s.add_argument("file")
+    s.add_argument("scenario")
+    s.add_argument("--profile")
+    s.add_argument("--require-coverage", type=float, nargs="?", const=100.0, metavar="PCT",
+                   help="CASE 狀態覆蓋率未達 PCT%%(預設 100)時 exit 1")
+    s.add_argument("--json", action="store_true", help="以 JSON 輸出 passed / failures / steps / coverage")
+    s.add_argument("--pou", metavar="NAME",
+                   help="單元測試 FUNCTION_BLOCK / FUNCTION NAME(自動產生測試外殼,情境用 FB 的參數名稱 set / expect)")
+    s.add_argument("--no-fast", action="store_true",
+                   help="關閉計時器快轉(E6),每個掃描週期都實際執行(結果相同,只是較慢;用於比對)")
+    s.add_argument("--rack", metavar="JSON",
+                   help="機架組態(E11 H4):AT 位址接到類比通道的變數依組態量程 / 工程值換算,情境可寫 "
+                        "{\"eng\": 50}、{\"mA\": 12}、\"wire_break\"(情境的 analog 設定優先)")
+    w = sub.add_parser("workspace", help="多 POU 工作區:依 JSON 逐一產生 / 驗證 FB(可附單元情境),再組裝 PROGRAM 並合併")
+    w.add_argument("file", help="工作區 JSON(pous:kind / name / requirement 或 file / scenario)")
+    w.add_argument("--provider", default="ollama", help="gemini|openai|claude|ollama|mock;所有 POU 都給 file 時不呼叫 LLM")
+    w.add_argument("--model")
+    w.add_argument("--base-url")
+    w.add_argument("--max-tokens", type=int, metavar="N")
+    w.add_argument("--profile", help="廠牌 profile(預設取工作區 JSON 的 profile,再不然 iec)")
+    w.add_argument("--max-rounds", type=int, help="每個 POU 的修正輪數(預設取 JSON 的 max_rounds,再不然 3)")
+    w.add_argument("--index", help="RAG 索引檔,每個 POU 以其需求檢索")
+    w.add_argument("--top-k", type=int, default=4)
+    w.add_argument("--price", metavar="IN,OUT", help="估算費用用的單價(USD / 百萬 tokens)")
+    w.add_argument("--out-dir", help="另把每個 POU 寫成 <名稱>.st")
+    w.add_argument("--json", action="store_true", help="以 JSON 輸出每個 POU 的程式碼、問題與情境結果")
+    w.add_argument("-o", "--output", help="合併後的原始碼(預設 stdout)")
+    mg = sub.add_parser("merge", help="多個 POU 檔合併成一份 ST(依相依順序重排,PROGRAM 最後)並檢查")
+    mg.add_argument("files", nargs="+")
+    mg.add_argument("--profile", default="iec")
+    mg.add_argument("-o", "--output")
+    ix = sub.add_parser("index", help="把文件(檔案/資料夾)建成 RAG 索引 JSON")
+    ix.add_argument("paths", nargs="*", help="文件檔案或資料夾(可多個)")
+    ix.add_argument("--sample", action="store_true",
+                    help="加入隨套件安裝的範例廠內 SOP(虛構;同 Web UI「文件」頁「載入範例廠內 SOP」)")
+    ix.add_argument("-o", "--output", required=True)
+    ix.add_argument("--embedder", help="dense embedding:hash|openai|ollama|gemini(預設 TF-IDF)")
+    ix.add_argument("--embed-model")
+    ix.add_argument("--embed-base-url")
+    q = sub.add_parser("search", help="查詢 RAG 索引")
+    q.add_argument("index")
+    q.add_argument("query")
+    q.add_argument("--top-k", type=int, default=4)
+    e = sub.add_parser("export", help="匯出 ST:plcopen(XML)|scl(Siemens)|l5x(Rockwell)|gxworks(Mitsubishi)|sysmac(Omron)|st")
+    e.add_argument("file")
+    e.add_argument("--format", default="plcopen")
+    e.add_argument("-o", "--output")
+    e.add_argument("--validate", action="store_true", help="plcopen:以 TC6 XSD 驗證(需 lxml),失敗 exit 1")
+    am = sub.add_parser("assumptions", help="列出程式註解中的現場電氣 / 接線假設((* ASSUMPTIONS: … *) 等),上機前逐項確認")
+    am.add_argument("file")
+    am.add_argument("--json", action="store_true", help="輸出 JSON(items:text / line / key、logic、count)")
+    ev = sub.add_parser("eval", help="LLM 產生 ST 評測(14 功能案例 + 30 題實務題庫 = 44 題,可多模型對照、重複執行),"
+                                     "輸出 results JSON + report.md")
+    ev.add_argument("--provider", default="claude", help="gemini|openai|claude|ollama|mock(離線示範)")
+    ev.add_argument("--model", action="append", help="可重複指定以對照多個模型,例:--model claude-haiku-5-5 --model claude-sonnet-5-5")
+    ev.add_argument("--repeat", type=int, default=1, help="每個案例重複次數(LLM 輸出不固定,建議 ≥3)")
+    ev.add_argument("--suite", default="all", choices=["all", "tc", "bench"],
+                    help="all=44 題(預設);tc=TC-01–TC-14 功能案例;bench=BM-01–BM-30 實務題庫")
+    ev.add_argument("--cases", help="只跑部分案例,逗號分隔,例:TC-01,TC-04,BM-03")
+    ev.add_argument("--max-rounds", type=int, default=2)
+    ev.add_argument("--max-tokens", type=int, metavar="N", help="同 gen --max-tokens")
+    ev.add_argument("--price", action="append", default=[],
+                    help="估算費用:模型=輸入USD/百萬token,輸出USD/百萬token(依官方價目自行填入),可重複")
+    ev.add_argument("--profile", default="iec",
+                    help="目標 Profile:產生與檢查都用它(system prompt 帶入平台規則),報告列出方言警告數;"
+                         "TC-07 / TC-08 固定 S7-1200 / Rockwell")
+    ev.add_argument("--out", default="eval_out", help="輸出資料夾(會建立時間戳子資料夾)")
+    bm = sub.add_parser("bench", help="驗證實務工控題庫參考解(plc_st/benchmark_tasks:點位表、check、情境含逐週期互鎖、多廠牌匯出)")
+    bm.add_argument("--tasks", help="只驗證部分題目,逗號分隔,例:BM-01,BM-03")
+    bm.add_argument("--no-xsd", action="store_true", help="略過 PLCopen TC6 XSD 驗證(未安裝 lxml 時)")
+    bm.add_argument("-v", "--verbose", action="store_true", help="通過的題目也列出未成功的匯出格式")
+    sub.add_parser("profiles", help="列出可用的廠牌 profile")
+    hw = sub.add_parser("hw", help="硬體型錄:S7-1200 CPU、擴充模組 SM、訊號板 SB 的點數、訂貨號、預設位址與類比量程"
+                                   "(數字摘自公開手冊,待實機);機架組態的位址配置與點位表交叉檢查")
+    hws = hw.add_subparsers(dest="hw_cmd", required=True)
+    hl = hws.add_parser("list", help="列出型錄與預設位址表")
+    hl.add_argument("--type", choices=["cpu", "sm", "sb"], help="只列出一類(cpu / sm 擴充模組 / sb 訊號板)")
+    hl.add_argument("--json", action="store_true", help="輸出 JSON(cpus / modules / positions / analog_ranges)")
+    hs = hws.add_parser("show", help="一個型號的詳細資料:預設位址、類比量程與原始值範圍、擴充數、尺寸、來源表號")
+    hs.add_argument("model", help="型號代號、名稱或訂貨號,例:\"CPU 1214C DC/DC/DC\"、\"SM 1231 AI4\"、6ES7232-4HB32-0XB0")
+    hs.add_argument("--slot", type=int, help="擴充模組(SM)所在插槽 2–9(預設 2),決定預設位址")
+    hs.add_argument("--json", action="store_true", help="輸出 JSON")
+    hc = hws.add_parser("check", help="機架組態(CPU + 訊號板 + 各插槽模組)→ 位址配置與組態檢查;加 --tags 與點位表交叉檢查(E11 H2)")
+    hc.add_argument("rack", help="機架組態 JSON,例:examples/rack/s7_1200_demo.json")
+    hc.add_argument("--tags", help="點位表 CSV:位址是否在模組通道上、數位 / 類比種類與型別、重複通道、點數")
+    hc.add_argument("--addressing", default="s7", choices=["s7", "iec"],
+                    help="點位表位址的定址:s7(預設,%%IW64 = 位元組 64)| iec(%%IW32 = 第 32 個 word = 位元組 64)")
+    hc.add_argument("--json", action="store_true", help="輸出 JSON(rack / channels / tags)")
+    hc.add_argument("--strict", action="store_true", help="有警告也以 exit 1 結束(CI 用)")
+    hsh = hws.add_parser("sheet", help="實機對照表(Markdown,E11 H5):HV-S11 每個模組的預期位址、HV-S12 每個類比通道的"
+                                       "測試點與預期原始值 / 輸出,「實際」欄留給 TIA Portal / 實機填寫")
+    hsh.add_argument("rack", help="機架組態 JSON")
+    hsh.add_argument("-o", "--output", help="寫入檔案(預設 stdout)")
+    ha = hws.add_parser("assign", help="把點位表中沒有位址的 BOOL 輸入 / 輸出依序配置到機架空的 DI / DQ 通道(E11 H2)")
+    ha.add_argument("rack", help="機架組態 JSON")
+    ha.add_argument("--tags", required=True, help="點位表 CSV")
+    ha.add_argument("-o", "--output", help="寫入新的點位表(預設 stdout);配置結果列在 stderr")
+    ha.add_argument("--addressing", default="s7", choices=["s7", "iec"],
+                    help="寫入的位址格式:s7(預設,%%I0.0)| iec(%%IX0.0)")
+    sv = sub.add_parser("serve", help="啟動 Web UI(預設僅 127.0.0.1)")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--host", default="127.0.0.1",
+                    help="綁定位址(預設 127.0.0.1 僅本機);Docker 容器內用 0.0.0.0。Web UI 沒有登入驗證,勿對不信任的網路開放")
+    return p
+
+
+def spec_cmd(a):
+    """E13 控制規格:check / sign / tags。"""
+    from .spec import format_spec_check, load_spec, sign, spec_check, unit_tags_csv
+    spec = load_spec(a.file)
+    if a.spec_cmd == "check":
+        res = spec_check(spec)
+        if a.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(format_spec_check(res))
+        if any(i["severity"] == "error" for i in res["issues"]):
+            return 1
+        return 1 if a.strict and (res["percent"] < 100 or res["signoff"][0] != "valid") else 0
+    if a.spec_cmd == "sign":
+        import datetime as _dt
+        with open(a.file, encoding="utf-8-sig") as f:
+            raw = json.load(f)  # 簽核原始內容(不展開 tags CSV),雜湊與 load_spec 後一致才有意義
+        if any(u.get("tags") and not u.get("io") for u in raw.get("units", [])):
+            raise STError("spec sign: 單元以 tags 引用 CSV 時無法簽核(CSV 內容不在規格中),請把點位寫進 io")
+        out = sign(spec, a.by, a.date or _dt.date.today().isoformat())
+        with open(a.output or a.file, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        print(f"signed by {out['signoff']['by']} {out['signoff']['date']} hash {out['signoff']['hash']}"
+              f" -> {a.output or a.file}")
+        return 0
+    units = spec["units"]
+    if a.unit:
+        units = [u for u in units if u["name"].lower() == a.unit.lower()]
+    if len(units) != 1:
+        raise STError(f"spec tags: 請用 --unit 指定單元(有:{', '.join(u['name'] for u in spec['units'])})")
+    text = unit_tags_csv(units[0])
+    if a.output:
+        with open(a.output, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"wrote {a.output} ({len(units[0]['io'])} points)", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def main(argv=None):
+    a = build_parser().parse_args(argv)
+    try:
+        if a.cmd == "profiles":
+            for pr in PROFILES.values():
+                print(f"{pr.name}\t{pr.overflow}\t{pr.note}")
+            return 0
+        if a.cmd == "serve":
+            from .web import make_server
+            srv = make_server(host=a.host, port=a.port)
+            port = srv.server_address[1]
+            if a.host in ("127.0.0.1", "localhost"):
+                print(f"serving on http://127.0.0.1:{port}", flush=True)
+            else:
+                print(f"serving on http://{a.host}:{port}(本機瀏覽器請開 http://127.0.0.1:{port})", flush=True)
+                print(NON_LOCAL_WARNING, file=sys.stderr, flush=True)
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            return 0
+        if a.cmd == "export":
+            from .export import export
+            with open(a.file, encoding="utf-8") as f:
+                out = export(f.read(), a.format)
+            if a.validate:
+                if a.format != "plcopen":
+                    raise STError("--validate 僅支援 --format plcopen")
+                from .export import validate_plcopen
+                errs = validate_plcopen(out)
+                for m in errs:
+                    print(f"schema: {m}", file=sys.stderr)
+                if errs:
+                    return 1
+                print("schema: OK (PLCopen TC6 v2.01)", file=sys.stderr)
+            if a.output:
+                with open(a.output, "w", encoding="utf-8") as f:
+                    f.write(out)
+            else:
+                sys.stdout.write(out)
+            n = asm_count(a.file)
+            if n:  # E10(U7):匯出不阻擋,只提醒(Web UI 匯出頁有逐項勾選的檢核卡)
+                print(f"info: 程式列出 {n} 項現場電氣 / 接線假設,匯入實機前請逐項確認(plc-st assumptions {a.file})",
+                      file=sys.stderr)
+            return 0
+        if a.cmd == "assumptions":
+            return assumptions_cmd(a)
+        if a.cmd == "spec":
+            return spec_cmd(a)
+        if a.cmd == "hw":
+            return hw_cmd(a)
+        if a.cmd == "check":
+            rack = None
+            if a.rack:
+                from .rack import build
+                with open(a.rack, encoding="utf-8-sig") as f:
+                    rack = build(f.read())
+            with open(a.file, encoding="utf-8") as f:
+                src = f.read()
+            issues = check(src, a.profile or (rack.cat.profile if rack else "iec"), rack=rack)
+            if a.unit and not a.spec:
+                raise STError("--unit 要與 --spec 一起使用")
+            if a.spec:
+                from .spec import check_program, load_spec
+                issues += check_program(load_spec(a.spec), src, unit=a.unit)
+            for i in issues:
+                print(i)
+            return 1 if any(i.severity == "error" for i in issues) else 0
+        if a.cmd == "index":
+            emb = None
+            if a.embedder:
+                from .embed import make_embedder
+                emb = make_embedder(a.embedder, model=a.embed_model, base_url=a.embed_base_url)
+            if not a.paths and not a.sample:
+                print("error: index 需要文件路徑,或加 --sample 使用範例廠內 SOP", file=sys.stderr)
+                return 2
+            st = VectorStore(emb)
+            for pth in a.paths:
+                st.add_path(pth, exclude=[a.output])
+            if a.sample:
+                from .rag import sample_sop
+                for d in sample_sop()["docs"]:
+                    st.add_text(d["name"], d["text"], reindex=False)
+                st.reindex()
+            st.save(a.output)
+            print(f"indexed {len(st.docs)} chunks -> {a.output}")
+            return 0
+        if a.cmd == "search":
+            for sc, src, text in VectorStore.load(a.index).search(a.query, a.top_k):
+                print(f"{sc:.3f}\t{src}\t{text[:80]!r}")
+            return 0
+        if a.cmd == "test":
+            return test_cmd(a)
+        if a.cmd == "generate":
+            return gen(a)
+        if a.cmd == "workspace":
+            return workspace_cmd(a)
+        if a.cmd == "merge":
+            return merge_cmd(a)
+        if a.cmd == "bench":
+            from .benchmark import main_bench
+            ids = [c.strip() for c in a.tasks.split(",")] if a.tasks else None
+            return main_bench(ids, xsd=not a.no_xsd, verbose=a.verbose)
+        if a.cmd == "eval":
+            from .llm_eval import main_eval, select_cases
+            if a.repeat < 1:
+                raise STError("--repeat must be >= 1")
+            ids = [c.strip().upper() for c in a.cases.split(",")] if a.cases else None
+            unknown = set(ids or []) - {c.id for c in select_cases(a.suite)}
+            if unknown:
+                raise STError(f"unknown case(s) in suite {a.suite}: {', '.join(sorted(unknown))}")
+            if not select_cases(a.suite, ids):
+                raise STError(f"no cases selected (suite {a.suite}); benchmark tasks missing?")
+            prices = {}
+            for item in a.price:
+                m, _, v = item.partition("=")
+                pin, _, pout = v.partition(",")
+                prices[m] = (float(pin), float(pout))
+            results, path = main_eval(a.provider, a.model, a.repeat, ids, a.max_rounds, a.out, prices,
+                                      log=lambda s: print(s, file=sys.stderr), suite=a.suite, max_tokens=a.max_tokens,
+                                      profile=get_profile(a.profile).name)
+            for r in results:
+                ok = sum(x["status"] == "PASS" for x in r["runs"])
+                print(f"{r['model']}: {ok}/{len(r['runs'])} PASS")
+            print(f"report: {path}")
+            return 0 if all(x["status"] == "PASS" for r in results for x in r["runs"]) else 1
+        if a.cmd == "run":
+            return run(a)
+        with open(a.file, encoding="utf-8-sig") as f:
+            text = f.read()
+        if a.rack and not a.format:
+            raise STError("--rack 用於 --format 匯出標籤表(要把位址寫回點位表請用 plc-st hw assign)")
+        if a.format:
+            from .tagexport import export_tags
+            rack = None
+            if a.rack:
+                with open(a.rack, encoding="utf-8-sig") as f:
+                    rack = f.read()
+            data, ext, warn = export_tags(text, a.format, a.addressing or ("s7" if rack else "iec"), a.logix_slots,
+                                          rack=rack)
+            for w in warn:
+                print(f"warning: {w}", file=sys.stderr)
+            if isinstance(data, bytes) and not a.output:
+                raise STError(f"--format {a.format} 產生二進位 .{ext},請用 -o 指定輸出檔")
+            if a.output:
+                with open(a.output, "wb") as f:
+                    f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+                print(f"wrote {a.output} ({len(data)} bytes, {len(warn)} warnings)", file=sys.stderr)
+            else:
+                sys.stdout.write(data)
+            return 0
+        sys.stdout.write(tags_to_var_blocks(text))
+        return 0
+    except (STError, ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1

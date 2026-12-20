@@ -41,6 +41,22 @@ from ..config import (
     DEFAULT_PLC_HTTP_URL,
     FRONTEND_DIST_DIR,
     get_plc_st_auto_path,
+    get_plc_st_auto_sync_meta,
+)
+from ..spec_studio import (
+    check_st_against_spec,
+    draft_spec_from_requirement,
+    export_st_bundle,
+    generate_st_from_spec,
+    list_spec_examples,
+    load_spec_example,
+    refine_spec_with_answers,
+    sign_spec,
+    spec_to_prompt_block,
+    spec_to_safety_assumptions,
+    spec_to_scenario_skeleton,
+    spec_to_tags_csv,
+    validate_spec,
 )
 from ..engine.sim_runner import SimulationRunner
 from ..plc_adapter import DirectPLCAdapter, PLCAdapterError, create_adapter
@@ -128,9 +144,67 @@ class AICustomSceneRequest(BaseModel):
     model: str | None = None
     st_code: str | None = None
     rack_config: dict[str, Any] | None = None
+    control_spec: dict[str, Any] | None = None
     tags_csv: str | None = None
     api_key: str | None = None
     base_url: str | None = None
+
+
+class SpecCheckRequest(BaseModel):
+    spec: dict[str, Any]
+
+
+class SpecSignRequest(BaseModel):
+    spec: dict[str, Any]
+    by: str
+    date: str | None = None
+
+
+class SpecProgramCheckRequest(BaseModel):
+    spec: dict[str, Any]
+    st_code: str
+    unit_name: str | None = None
+    profile: str = "siemens-s7-1200"
+
+
+class SpecDraftRequest(BaseModel):
+    requirement: str
+    provider: str = "openai"
+    model: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class SpecRefineRequest(BaseModel):
+    spec: dict[str, Any]
+    answers: dict[str, str] = Field(default_factory=dict)
+    instruction: str = ""
+    provider: str = "openai"
+    model: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class SpecArtifactsRequest(BaseModel):
+    spec: dict[str, Any]
+    unit_name: str | None = None
+
+
+class SpecGenerateSTRequest(BaseModel):
+    spec: dict[str, Any]
+    unit_name: str | None = None
+    provider: str = "openai"
+    model: str | None = None
+    profile: str = "siemens-s7-1200"
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class ExportBundleRequest(BaseModel):
+    st_code: str
+    format: str = "scl"
+    control_spec: dict[str, Any] | None = None
+    unit_name: str | None = None
 
 
 class ParseRackRequest(BaseModel):
@@ -351,17 +425,139 @@ def create_app(
             "issues": parsed.issues,
         }
 
+    @app.get("/api/core/status")
+    async def get_core_status() -> dict[str, Any]:
+        """Return synced PLC_ST_Auto core metadata for the Unified Studio header."""
+        meta = get_plc_st_auto_sync_meta()
+        return {
+            "ok": True,
+            "core": meta,
+            "spec_version": 1,
+            "adapter_mode": runner.adapter.mode,
+        }
+
+    # --- Integrated Control Specification Studio APIs (E13 + E14 + E15) ---
+    @app.get("/api/spec/examples")
+    async def get_spec_examples() -> dict[str, Any]:
+        return {"examples": list_spec_examples()}
+
+    @app.get("/api/spec/example/{example_id:path}")
+    async def get_spec_example_detail(example_id: str) -> dict[str, Any]:
+        try:
+            return {"ok": True, **load_spec_example(example_id)}
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/check")
+    async def api_spec_check(req: SpecCheckRequest) -> dict[str, Any]:
+        try:
+            return {"ok": True, **validate_spec(req.spec)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/sign")
+    async def api_spec_sign(req: SpecSignRequest) -> dict[str, Any]:
+        try:
+            return {"ok": True, **sign_spec(req.spec, by=req.by, date=req.date)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/check_program")
+    async def api_spec_check_program(req: SpecProgramCheckRequest) -> dict[str, Any]:
+        try:
+            return check_st_against_spec(req.spec, req.st_code, unit_name=req.unit_name, profile=req.profile)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/artifacts")
+    async def api_spec_artifacts(req: SpecArtifactsRequest) -> dict[str, Any]:
+        try:
+            return {
+                "ok": True,
+                "tags_csv": spec_to_tags_csv(req.spec, req.unit_name),
+                "prompt_block": spec_to_prompt_block(req.spec, req.unit_name),
+                "scenario_skeleton": spec_to_scenario_skeleton(req.spec, req.unit_name),
+                "safety_assumptions": spec_to_safety_assumptions(req.spec, req.unit_name),
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/draft")
+    async def api_spec_draft(req: SpecDraftRequest) -> dict[str, Any]:
+        try:
+            res = await asyncio.to_thread(
+                draft_spec_from_requirement,
+                requirement=req.requirement,
+                provider=req.provider,
+                model=req.model,
+                api_key=req.api_key,
+                base_url=req.base_url,
+            )
+            return {"ok": True, **res}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/refine")
+    async def api_spec_refine(req: SpecRefineRequest) -> dict[str, Any]:
+        try:
+            res = await asyncio.to_thread(
+                refine_spec_with_answers,
+                spec=req.spec,
+                answers=req.answers,
+                instruction=req.instruction,
+                provider=req.provider,
+                model=req.model,
+                api_key=req.api_key,
+                base_url=req.base_url,
+            )
+            return {"ok": True, **res}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/generate_st")
+    async def api_spec_generate_st(req: SpecGenerateSTRequest) -> dict[str, Any]:
+        try:
+            res = await asyncio.to_thread(
+                generate_st_from_spec,
+                spec=req.spec,
+                unit_name=req.unit_name,
+                provider=req.provider,
+                model=req.model,
+                profile=req.profile,
+                api_key=req.api_key,
+                base_url=req.base_url,
+            )
+            return {"ok": True, **res}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/export/bundle")
+    async def api_export_bundle(req: ExportBundleRequest) -> dict[str, Any]:
+        try:
+            res = export_st_bundle(
+                req.st_code,
+                fmt=req.format,
+                control_spec=req.control_spec,
+                unit_name=req.unit_name,
+            )
+            return {"ok": True, **res}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/ai/custom_scene/generate")
     async def start_ai_custom_scene(req: AICustomSceneRequest) -> dict[str, Any]:
         """Start non-blocking 4-piece closed-loop AI custom production line generation."""
-        if not req.requirement.strip() and not (req.st_code and req.st_code.strip()):
-            raise HTTPException(status_code=400, detail="請輸入產線需求或匯入 PLC_ST_Auto ST 程式")
+        if not req.requirement.strip() and not (req.st_code and req.st_code.strip()) and not req.control_spec:
+            raise HTTPException(status_code=400, detail="請輸入產線需求、控制規格或匯入 PLC_ST_Auto ST 程式")
         job = job_manager.start_job(
             requirement=req.requirement,
             provider=req.provider,
             model=req.model,
             user_st_code=req.st_code,
             rack_config=req.rack_config,
+            control_spec=req.control_spec,
             tags_csv=req.tags_csv,
             api_key=req.api_key,
             base_url=req.base_url,

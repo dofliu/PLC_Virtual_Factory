@@ -1,0 +1,10 @@
+{
+  "upstream_repo": "dofliu/PLC_ST_Auto",
+  "upstream_commit": "5b055bdc2e5d3b2dff9c5db9bbc9cc99af2eba24",
+  "upstream_short_commit": "5b055bd",
+  "upstream_subject": "E13: control specification model and deterministic spec checks (#115)",
+  "upstream_date": "2026-12-19T21:34:08Z",
+  "synced_at": "2026-12-20T05:20:09.388941+00:00",
+  "file_count": 293,
+  "total_bytes": 1935126
+}

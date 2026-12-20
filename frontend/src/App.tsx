@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useFactorySocket } from './hooks/useFactorySocket';
 import { setDynamicDeviceBindings } from './config/deviceBindings';
-import { TopToolbar } from './components/TopToolbar';
+import { TopToolbar, StudioMode } from './components/TopToolbar';
+import { SpecStudioView } from './components/SpecStudioView';
 import { SceneViewport } from './components/SceneViewport';
 import { ControlPanel } from './components/ControlPanel';
 import { FaultPanel } from './components/FaultPanel';
@@ -13,6 +14,7 @@ import { SceneConfiguratorModal } from './components/SceneConfiguratorModal';
 
 export const App: React.FC = () => {
   const { state, connected, sendOperator, sendFault, sendSim, refreshState } = useFactorySocket();
+  const [studioMode, setStudioMode] = useState<StudioMode>('commission');
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('3d');
   const [dockOpen, setDockOpen] = useState(true);
   const [wbOpen, setWbOpen] = useState(true);
@@ -54,6 +56,8 @@ export const App: React.FC = () => {
   return (
     <div className="studio-shell">
       <TopToolbar
+        studioMode={studioMode}
+        onStudioModeChange={setStudioMode}
         state={state}
         connected={connected}
         viewMode={viewMode}
@@ -69,6 +73,15 @@ export const App: React.FC = () => {
         onOpenAdapter={() => setAdapterOpen(true)}
       />
 
+      {studioMode === 'spec' ? (
+        <SpecStudioView
+          onNotifyScenesChanged={() => setScenesVersion((v) => v + 1)}
+          onLaunch3DCommissioning={async (sceneId) => {
+            await handleSwitchScene(sceneId);
+            setStudioMode('commission');
+          }}
+        />
+      ) : (
       <div className="studio-body">
         <main className={`studio-main ${dockOpen ? 'with-dock' : 'full-stage'}`}>
           <section className="stage-pane">
@@ -121,6 +134,7 @@ export const App: React.FC = () => {
           onReloaded={refreshState}
         />
       </div>
+      )}
 
       <SceneConfiguratorModal
         open={configOpen}

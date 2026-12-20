@@ -13,7 +13,11 @@ import {
   IconWiring,
 } from './Icons';
 
+export type StudioMode = 'spec' | 'commission';
+
 interface TopToolbarProps {
+  studioMode: StudioMode;
+  onStudioModeChange: (mode: StudioMode) => void;
   state: SceneState | null;
   connected: boolean;
   viewMode: '2d' | '3d';
@@ -30,6 +34,8 @@ interface TopToolbarProps {
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
+  studioMode,
+  onStudioModeChange,
   state,
   connected,
   viewMode,
@@ -70,11 +76,30 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         <div className="brand-lockup">
           <div className="brand-mark">VF</div>
           <div className="brand-meta">
-            <span className="brand-name">VIRTUAL FACTORY</span>
-            <span className="brand-cell">數位孿生驗證環境</span>
+            <span className="brand-name">PLC STUDIO</span>
+            <span className="brand-cell">規格設計 × 3D 虛擬試車</span>
           </div>
         </div>
 
+        <div className="seg-control mode-switch" role="tablist" aria-label="統一工作區切換">
+          <button
+            className={`seg-btn ${studioMode === 'spec' ? 'active' : ''}`}
+            onClick={() => onStudioModeChange('spec')}
+            title="控制規格定義、AI 訪談、ST 產生與多格式匯出"
+          >
+            <span>規格與設計</span>
+          </button>
+          <button
+            className={`seg-btn ${studioMode === 'commission' ? 'active' : ''}`}
+            onClick={() => onStudioModeChange('commission')}
+            title="3D 數位孿生、故障注入與 S7-1200 即時監控"
+          >
+            <span>3D 虛擬試車</span>
+          </button>
+        </div>
+
+        {studioMode === 'commission' && (
+        <>
         <label className="scene-picker-wrap" title="切換目前要模擬的工廠範例專案">
           <span className="scene-picker-lbl">場景</span>
           <select
@@ -128,9 +153,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </button>
           ))}
         </div>
+        </>
+        )}
       </div>
 
       <div className="hdr-group">
+        {studioMode === 'commission' && (
+        <>
         <div className="seg-control" role="group" aria-label="視圖切換">
           <button
             className={`seg-btn ${viewMode === '3d' ? 'active' : ''}`}
@@ -161,6 +190,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         <button className="hdr-tool" onClick={onOpenWiring} title="檢視 I/O 接線映射表">
           <span>接線表</span>
         </button>
+        </>
+        )}
         <button className="hdr-tool" onClick={onOpenAdapter} title="切換 PLCAdapter 模式">
           <IconCpu size={14} />
           <span>{state?.sim.adapter_mode === 'http' ? 'HTTP' : 'Direct'}</span>

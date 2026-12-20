@@ -1,0 +1,472 @@
+"""LLM provider 抽象(Gemini / OpenAI / Claude / Ollama),僅用標準庫 HTTP。
+transport 可注入(測試用):transport(url, headers, payload) -> dict"""
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+
+from .assumptions import has_header
+from .checker import check, Issue
+from .interpreter import STError
+
+DEFAULT_MODELS = {
+    "gemini": "gemini-2.5-flash",  # U10:gemini-2.0-flash 已被 Google 下架(HTTP 404)
+    "openai": "gpt-4o",
+    "claude": "claude-sonnet-5-5",
+    "ollama": "llama3.1",
+    "mock": "demo",
+}
+KEY_ENV = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "claude": "ANTHROPIC_API_KEY"}
+# U1:Claude 的 max_tokens 為必填,原本寫死 4096,約 200 行以上的程式(例:24 點位聯鎖)會在中途被截斷。
+# 其他 provider 不指定時沿用服務端預設(OpenAI 推理模型的上限含推理 token,硬設 8192 反而可能截斷)。
+# ISS-20261218-03:8192 對多狀態機程式仍會截斷(claude-haiku-5-5 實測),預設調為 16384。
+DEFAULT_MAX_TOKENS = 16384
+TRUNCATION_HINT = ("LLM 回應因達到 max_tokens 上限被截斷,請調高上限(指令列 --max-tokens、"
+                   "Web UI 設定頁「最大輸出 tokens」)或精簡規格")
+
+
+def usage_of(d):
+    """從各家回應取出 (input_tokens, output_tokens);回應沒有附用量時回傳 None。
+    Claude usage.input/output_tokens、OpenAI usage.prompt/completion_tokens、
+    Gemini usageMetadata(2.5 系列的思考 token thoughtsTokenCount 依官方計價算輸出)、Ollama prompt_eval_count/eval_count。"""
+    if not isinstance(d, dict):
+        return None
+    u, g = d.get("usage"), d.get("usageMetadata")
+    if isinstance(u, dict) and any(k in u for k in ("input_tokens", "prompt_tokens", "output_tokens", "completion_tokens")):
+        return (int(u.get("input_tokens", u.get("prompt_tokens", 0)) or 0),
+                int(u.get("output_tokens", u.get("completion_tokens", 0)) or 0))
+    if isinstance(g, dict) and any(k in g for k in ("promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount")):
+        return (int(g.get("promptTokenCount", 0) or 0),
+                int(g.get("candidatesTokenCount", 0) or 0) + int(g.get("thoughtsTokenCount", 0) or 0))
+    if "prompt_eval_count" in d or "eval_count" in d:
+        return int(d.get("prompt_eval_count", 0) or 0), int(d.get("eval_count", 0) or 0)
+    return None
+
+
+class UsageMeter:
+    """包住 provider.transport,記錄呼叫次數與 token(評測 llm_eval 與 Web 時間軸共用;U3a)。
+    reported = 回應有附用量的呼叫次數(部分 OpenAI 相容服務不回報;mock 不經 transport,calls 為 0)。
+    回應被截斷(LLMTruncated)時 transport 已回傳,該次 token 仍會計入(實際已計費)。"""
+
+    def __init__(self, provider):
+        self.calls = self.tin = self.tout = self.reported = 0
+        inner = getattr(provider, "transport", None)
+        if inner is None:
+            return
+
+        def wrapped(url, headers, payload):
+            d = inner(url, headers, payload)
+            self.calls += 1
+            u = usage_of(d)
+            if u:
+                self.reported += 1
+                self.tin += u[0]
+                self.tout += u[1]
+            return d
+        provider.transport = wrapped
+
+    def snap(self):
+        return self.calls, self.tin, self.tout
+
+    def totals(self):
+        return {"calls": self.calls, "input_tokens": self.tin, "output_tokens": self.tout, "reported": self.reported}
+
+
+class LLMError(STError):
+    """LLM 服務呼叫失敗(網路、HTTP 4xx/5xx、額度用完、回應格式不符)。屬於環境/服務問題,
+    不是產生的程式有錯;評測(llm_eval)據此把結果記為 ERROR 而不是 FAIL。"""
+
+
+class LLMTruncated(LLMError):
+    """回應因達到輸出 token 上限被截斷(Claude stop_reason=max_tokens、OpenAI finish_reason=length、
+    Gemini finishReason=MAX_TOKENS、Ollama done_reason=length)。程式碼不完整,不送檢查、不進修正輪。"""
+
+
+def _http_error_detail(e):
+    """從 HTTPError 回應本文取出服務端的錯誤說明(OpenAI / Gemini / Claude 皆為 {"error": {"message": ...}})。"""
+    try:
+        body = e.read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return ""
+    try:
+        err = json.loads(body).get("error")
+        msg = err.get("message", "") if isinstance(err, dict) else str(err or "")
+    except (ValueError, AttributeError):
+        msg = body
+    return " ".join(msg.split())[:200]
+
+
+def http_post_json(url, headers, payload, timeout=120):
+    req = urllib.request.Request(url, json.dumps(payload).encode("utf-8"),
+                                 {"Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = _http_error_detail(e)
+        raise LLMError(f"LLM request failed: HTTP {e.code} {e.reason}" + (f" — {detail}" if detail else ""))
+    except Exception as e:  # URLError / timeout / JSON
+        raise LLMError(f"LLM request failed: {e}")
+
+
+class Provider:
+    name = ""
+
+    def __init__(self, model=None, api_key=None, base_url=None, transport=None, max_tokens=None):
+        self.model = model or DEFAULT_MODELS[self.name]
+        try:
+            self.max_tokens = int(max_tokens) if max_tokens not in (None, "") else None
+        except (TypeError, ValueError):
+            raise STError(f"max_tokens must be a positive integer, got {max_tokens!r}") from None
+        if self.max_tokens is not None and self.max_tokens <= 0:
+            raise STError(f"max_tokens must be a positive integer, got {max_tokens!r}")
+        self.api_key = api_key or os.environ.get(KEY_ENV.get(self.name, ""), "")
+        self.base_url = base_url
+        self.transport = transport or http_post_json
+        if self.name in KEY_ENV and not self.api_key and transport is None:
+            raise STError(f"missing API key for {self.name} (set {KEY_ENV[self.name]})")
+
+    @property
+    def effective_max_tokens(self):
+        """實際送出的輸出上限;None = 不指定,沿用服務端預設。"""
+        return self.max_tokens
+
+    def truncated(self, reason):
+        lim = self.effective_max_tokens
+        return LLMTruncated(f"LLM response truncated ({reason}; {self.name} {self.model}, "
+                            f"max_tokens={lim if lim else 'service default'}) — {TRUNCATION_HINT}")
+
+    def complete(self, system, user):
+        raise NotImplementedError
+
+
+class OpenAI(Provider):
+    name = "openai"
+
+    def complete(self, system, user):
+        url = (self.base_url or "https://api.openai.com/v1") + "/chat/completions"
+        payload = {"model": self.model,
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if self.max_tokens:
+            # 官方 API 的推理模型(gpt-5、o 系列)只接受 max_completion_tokens;自訂 base_url 的相容服務
+            # (Ollama /v1、LM Studio、vLLM…)普遍只認 max_tokens
+            payload["max_completion_tokens" if not self.base_url else "max_tokens"] = self.max_tokens
+        d = self.transport(url, {"Authorization": f"Bearer {self.api_key}"}, payload)
+        try:
+            choice = d["choices"][0]
+            text = choice["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise LLMError(f"unexpected OpenAI response: {str(d)[:200]}")
+        if choice.get("finish_reason") == "length":
+            raise self.truncated("finish_reason=length")
+        return text or ""
+
+
+class Claude(Provider):
+    name = "claude"
+
+    @property
+    def effective_max_tokens(self):
+        return self.max_tokens or DEFAULT_MAX_TOKENS  # Messages API 必填
+
+    def complete(self, system, user):
+        url = (self.base_url or "https://api.anthropic.com") + "/v1/messages"
+        d = self.transport(url, {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}, {
+            "model": self.model, "max_tokens": self.effective_max_tokens, "system": system,
+            "messages": [{"role": "user", "content": user}]})
+        try:
+            text = "".join(b.get("text", "") for b in d["content"])
+        except (KeyError, TypeError, AttributeError):
+            raise LLMError(f"unexpected Claude response: {str(d)[:200]}")
+        if d.get("stop_reason") == "max_tokens":
+            raise self.truncated("stop_reason=max_tokens")
+        return text
+
+
+class Gemini(Provider):
+    name = "gemini"
+
+    def complete(self, system, user):
+        base = self.base_url or "https://generativelanguage.googleapis.com/v1beta"
+        url = f"{base}/models/{self.model}:generateContent"
+        payload = {"systemInstruction": {"parts": [{"text": system}]},
+                   "contents": [{"role": "user", "parts": [{"text": user}]}]}
+        if self.max_tokens:
+            payload["generationConfig"] = {"maxOutputTokens": self.max_tokens}
+        d = self.transport(url, {"x-goog-api-key": self.api_key}, payload)
+        try:
+            cand = d["candidates"][0]
+        except (KeyError, IndexError, TypeError):
+            raise LLMError(f"unexpected Gemini response: {str(d)[:200]}")
+        if isinstance(cand, dict) and cand.get("finishReason") == "MAX_TOKENS":  # 截斷時可能連 parts 都沒有
+            raise self.truncated("finishReason=MAX_TOKENS")
+        try:
+            return "".join(p.get("text", "") for p in cand["content"]["parts"])
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise LLMError(f"unexpected Gemini response: {str(d)[:200]}")
+
+
+class Ollama(Provider):
+    name = "ollama"
+
+    def complete(self, system, user):
+        url = (self.base_url or "http://localhost:11434") + "/api/chat"
+        payload = {"model": self.model, "stream": False,
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if self.max_tokens:
+            payload["options"] = {"num_predict": self.max_tokens}
+        d = self.transport(url, {}, payload)
+        try:
+            text = d["message"]["content"]
+        except (KeyError, TypeError):
+            raise LLMError(f"unexpected Ollama response: {str(d)[:200]}")
+        if d.get("done_reason") == "length":  # 達到 num_predict 或 context 長度
+            raise self.truncated("done_reason=length")
+        return text
+
+
+class Mock(Provider):
+    """離線示範 provider(不連網、不需金鑰):依 prompt 的點位表產生自保持程式。
+    初稿故意引用一個未宣告的輸出 alarm_lamp,修正輪補上宣告,用來展示「產生 → 檢查 → 修正」流程。"""
+    name = "mock"
+    DEFAULT_DECL = [("VAR_INPUT", "start", "BOOL"), ("VAR_INPUT", "stop", "BOOL"), ("VAR_OUTPUT", "motor", "BOOL")]
+
+    @staticmethod
+    def _decls(user):
+        m = re.search(r"Tag table \(declare these exactly\):\n(.*?)(?:\n\n|\Z)", user, re.S)
+        if not m:
+            return None
+        out, sec = [], None
+        for line in m.group(1).splitlines():
+            t = line.strip()
+            if re.fullmatch(r"VAR(_INPUT|_OUTPUT|_IN_OUT)?", t):
+                sec = t
+            elif sec and (d := re.match(r"(\w+)\s*:\s*([^;:=]+?)\s*(?::=|;)", t)):
+                out.append((sec, d.group(1), d.group(2).strip().upper()))
+        return out or None
+
+    def complete(self, system, user):
+        if self.model.endswith("-slow"):  # 例:model=demo-slow,每次呼叫延遲 0.8 秒,用來示範串流時間軸
+            import time
+            time.sleep(0.8)
+        repair = "Your previous answer:" in user
+        pou = re.search(r"Output exactly one complete (FUNCTION_BLOCK|FUNCTION|PROGRAM) (\w+)", system)
+        if pou and pou.group(1) != "PROGRAM":  # E8a 多 POU 工作區:單一 FB / FUNCTION
+            return self._pou(pou.group(1), pou.group(2))
+        prog = pou.group(2) if pou else "Main"
+        ver = re.search(r"Verified POUs.*?```st\n(.*?)```", user, re.S)
+        lib = re.findall(r"^FUNCTION_BLOCK (\w+)", ver.group(1), re.M) if ver else []  # 已驗證 FB → 宣告實例並呼叫
+        decls = self._decls(user.split("\n\nYour previous answer:")[0]) or self.DEFAULT_DECL
+        bins = [n for s, n, t in decls if s == "VAR_INPUT" and t == "BOOL"]
+        bouts = [n for s, n, t in decls if s == "VAR_OUTPUT" and t == "BOOL"]
+        out_name = bouts[0] if bouts else "motor"
+        extra = [] if bouts else [("VAR_OUTPUT", out_name, "BOOL")]
+        if repair:
+            extra.append(("VAR_OUTPUT", "alarm_lamp", "BOOL"))
+        extra += [("VAR", f"{f.lower()}_1", f) for f in lib]
+        # E10(U7):依 system prompt 在檔頭列出現場假設(與下方自保持邏輯一致:停止鈕為常開、TRUE = 按下)
+        asm = ([f"{bins[0]} is a normally open (NO) push button: TRUE while pressed.",
+                f"{bins[1]} is a normally open (NO) stop push button: TRUE while pressed; stop has priority over start."]
+               if len(bins) >= 2 else [f"{bins[0]} is a normally open (NO) contact: TRUE = ON."] if bins else [])
+        asm.append(f"{out_name} drives the contactor / relay coil directly; no feedback contact is wired.")
+        lines = ["(* mock provider: offline demo, not a real LLM *)", "(* ASSUMPTIONS:", *[f"   - {a}" for a in asm], "*)",
+                 f"PROGRAM {prog}"]
+        for sec in ("VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR"):
+            sel = [(n, t) for s, n, t in decls + extra if s == sec]
+            if sel:
+                lines.append(sec)
+                lines += [f"  {n} : {t};" for n, t in sel]
+                lines.append("END_VAR")
+        if len(bins) >= 2:
+            lines.append(f"{out_name} := ({bins[0]} OR {out_name}) AND NOT {bins[1]};")
+        elif bins:
+            lines.append(f"{out_name} := {bins[0]};")
+        lines.append(f"alarm_lamp := NOT {out_name};")
+        lines += [f"{f.lower()}_1();" for f in lib]
+        lines.append("END_PROGRAM")
+        return "```st\n" + "\n".join(lines) + "\n```"
+
+    @staticmethod
+    def _pou(word, name):
+        """E8a:多 POU 工作區的單一 FUNCTION_BLOCK(自保持)/ FUNCTION(布林直通)示範。"""
+        if word == "FUNCTION":
+            body = [f"FUNCTION {name} : BOOL", "VAR_INPUT", "  a : BOOL;", "END_VAR", f"{name} := a;", "END_FUNCTION"]
+        else:
+            body = [f"FUNCTION_BLOCK {name}", "VAR_INPUT", "  start : BOOL;", "  stop : BOOL;", "END_VAR",
+                    "VAR_OUTPUT", "  q : BOOL;", "END_VAR", "q := (start OR q) AND NOT stop;", "END_FUNCTION_BLOCK"]
+        return "```st\n(* mock provider: offline demo, not a real LLM *)\n" + "\n".join(body) + "\n```"
+
+
+PROVIDERS = {c.name: c for c in (OpenAI, Claude, Gemini, Ollama, Mock)}
+PROVIDERS["gpt"] = OpenAI
+PROVIDERS["anthropic"] = Claude
+
+
+def get_provider(name, **kw):
+    try:
+        return PROVIDERS[name.lower()](**kw)
+    except KeyError:
+        raise STError(f"unknown provider {name!r}; choose from {sorted(set(PROVIDERS))}")
+
+
+# E8a(U17):原本要求「exactly one PROGRAM」→ 允許在 PROGRAM 之前定義 FUNCTION_BLOCK / FUNCTION(多軸、多泵…重複邏輯);
+# 多 POU 工作區逐一產生時,輸出規則改為單一 POU(workspace._output_rule)
+OUTPUT_RULE = ("Output one complete PROGRAM ... END_PROGRAM in a single ```st code block, then nothing else.\n"
+               "When logic repeats (one axis, pump or station), you may define FUNCTION_BLOCKs (or FUNCTIONs) in the same "
+               "block before the PROGRAM and call them through instances or an instance array; the PROGRAM comes last "
+               "and is the only PROGRAM.")
+
+SYSTEM_PROMPT = """You are an expert IEC 61131-3 Structured Text (ST) programmer.
+{output}
+Rules:
+- Declare every variable in VAR_INPUT / VAR_OUTPUT / VAR sections before use; never write to VAR_INPUT.
+- Physical I/O from the tag table keeps its direct address: `name AT %IX0.0 : BOOL;` inside VAR (never use a bare %IX0.0 in code).
+- Use VAR CONSTANT for fixed limits/setpoints (never assign to them) and VAR RETAIN for values that must survive power loss.
+- Use only standard IEC types and function blocks (TON, TOF, CTU, R_TRIG, F_TRIG) unless told otherwise.
+- Do not invent functions, libraries or instructions.
+- Start the code with the field wiring / electrical assumptions the program relies on, one per line, exactly in this form:
+  (* ASSUMPTIONS:
+     - <assumption>
+  *)
+  Cover what applies: NO/NC wiring of push buttons and switches (what TRUE means), E-stop / safety circuit, sensor type and polarity (PNP/NPN, TRUE = detected), changeover / interlock dead time, actuator feedback, analog range and units, and anything assumed because the requirement is ambiguous. The list only documents the program as written; never change the logic because of it.
+- Call every timer / edge detector / counter instance once per scan OUTSIDE IF/CASE branches, e.g. `tStep(IN := state = 10, PT := T#2s);`, then use tStep.Q inside the branch.
+- Inside `CASE state OF 40:` the selector is already 40: never test `state = <other value>` there (it is always FALSE); keep the previous state in a separate variable if needed.
+- Safety-related BOOL inputs (E-stop, guard, permit, clamped/locked feedback) must default to FALSE (fail-safe), never `:= TRUE`.
+{portability}
+{platform}"""
+
+
+def build_prompt(requirement, tags_text="", vendor="iec", context=None):
+    """回傳 (system, user)。context 為 RAG 檢索片段列表(M6 使用)。"""
+    parts = []
+    if context:
+        parts.append("Reference documentation (use only what is documented here):\n"
+                     + "\n---\n".join(context))
+    if tags_text.strip():
+        parts.append("Tag table (declare these exactly):\n" + tags_text.strip())
+    parts.append("Requirement:\n" + requirement.strip())
+    return system_prompt(vendor), "\n\n".join(parts)
+
+
+def system_prompt(vendor="iec", output=None):
+    """E5(U4):一般規則 + 所有平台共用的可攜性規則 + 目標 Profile 的平台規則(dialect.platform_prompt)。
+    E8a:output 為輸出規則(預設 OUTPUT_RULE:一個 PROGRAM,可先定義 FB;多 POU 工作區改為單一 POU)。"""
+    from .dialect import platform_prompt, portability_rules
+    return SYSTEM_PROMPT.format(output=output or OUTPUT_RULE,
+                                portability="\n".join(f"- {r}" for r in portability_rules()),
+                                platform=platform_prompt(vendor))
+
+
+_POU_HEAD = re.compile(r"^[ \t]*(?:\(\*.*?\*\)\s*)*(TYPE|VAR_GLOBAL|FUNCTION_BLOCK|FUNCTION|PROGRAM)\b", re.M | re.I)
+_POU_ANY = re.compile(r"\b(TYPE|VAR_GLOBAL|FUNCTION_BLOCK|FUNCTION|PROGRAM)\b", re.I)
+_POU_END = re.compile(r"\bEND_(?:PROGRAM|FUNCTION_BLOCK|FUNCTION|TYPE)\b", re.I)
+
+
+def extract_st(text, kind="program"):
+    """從 LLM 回覆取出 ST 程式碼(優先 ```st 區塊,否則從第一個 POU 關鍵字到最後一個 END_xxx)。
+    E8a:沒有程式碼區塊時也保留 PROGRAM 前後的 FUNCTION_BLOCK / FUNCTION / TYPE;kind 為多 POU 工作區
+    要求的 POU 種類(fb / function / program),用於判斷截斷。"""
+    blocks = re.findall(r"```(?:st|iecst|pascal|structured-?text)?[ \t]*\n(.*?)```", text, re.S | re.I)
+    if blocks:
+        word = {"fb": "FUNCTION_BLOCK", "function": "FUNCTION"}.get(kind, "PROGRAM")
+        end = re.compile(rf"\bEND_{word}\b", re.I)
+        if len(blocks) > 1 and not end.search(blocks[0]):
+            # FB 與 PROGRAM 分成多個程式碼區塊回答:合併所有含 POU 的區塊
+            pous = [b for b in blocks if _POU_HEAD.search(b)]
+            if any(end.search(b) for b in pous):
+                return "\n\n".join(b.strip() for b in pous) + "\n"
+        return blocks[0].strip() + "\n"
+    head = _POU_HEAD.search(text) or _POU_ANY.search(text)  # 優先行首的 POU 關鍵字,否則文中任一處(舊行為)
+    word = {"fb": "FUNCTION_BLOCK", "function": "FUNCTION"}.get(kind, "PROGRAM")
+    if head:
+        ends = list(_POU_END.finditer(text, head.start(1)))
+        has_main = re.search(rf"\bEND_{word}\b", text[head.start(1):], re.I)
+        if ends and has_main:
+            start = head.start(1)
+            # E10:沒有程式碼區塊時,緊接在第一個 POU 前的 (* ASSUMPTIONS: … *) 一併保留(原本從關鍵字切,假設清單遺失)
+            pre = re.search(r"\(\*(?:(?!\*\)).)*\*\)\s*$", text[:start], re.S)
+            if pre and has_header(pre.group().strip()):
+                start = pre.start()
+            return text[start:ends[-1].end()].strip() + "\n"
+    if re.search(rf"^\s*{word}\s+\w+", text, re.M | re.I):
+        # 服務端沒回報截斷原因(部分 OpenAI 相容服務)時的備援判斷:有 PROGRAM 開頭、程式碼區塊沒結束、沒有 END_PROGRAM
+        raise STError(f"no complete ST code found in LLM response: it has {word} but no END_{word}, "
+                      f"the response was probably truncated — {TRUNCATION_HINT}")
+    raise STError("no ST code found in LLM response")
+
+
+def generate(provider, requirement, tags_text="", vendor="iec", context=None):
+    system, user = build_prompt(requirement, tags_text, vendor, context)
+    return extract_st(provider.complete(system, user))
+
+
+def build_repair_prompt(user, code, issues, what="PROGRAM"):
+    """把上一輪程式碼與檢查錯誤附在原 prompt 後,要求修正(what:多 POU 工作區為 FUNCTION_BLOCK 等)。"""
+    errs = "\n".join(f"- {i}" for i in issues)
+    return (f"{user}\n\nYour previous answer:\n```st\n{code.strip()}\n```\n"
+            f"The static checker / test scenario reported these errors:\n{errs}\n"
+            f"Fix all of them and output the complete corrected {what} in one ```st block.")
+
+
+def _scenario_issues(code, scenario, vendor):
+    """以情境在虛擬 PLC 執行,不符/執行錯誤轉成 error Issue。"""
+    from .scenario import run_scenario
+    try:
+        fails = run_scenario(code, scenario, profile=vendor)
+    except STError as e:
+        return [Issue("error", 0, f"scenario could not run: {e}")]
+    return [Issue("error", 0, f"scenario step {f['step']}: {f['var']} expected {f['expected']!r} "
+                              f"but program produced {f['actual']!r}") for f in fails]
+
+
+def _missing_program(code):
+    """E8a:允許先定義 FB 之後,LLM 可能只回答 FB 沒有 PROGRAM(check 會當成空的主程式而通過)→ 明確 error 回饋修正。"""
+    from .parser import Parser
+    from .workspace import split
+    try:
+        toks = Parser(code).t
+    except STError:
+        return []  # 詞法錯誤:交給 check
+    if not any(k == "kw" and v in ("PROGRAM", "END_PROGRAM", "FUNCTION_BLOCK", "FUNCTION") for k, v, *_ in toks):
+        # 只有 VAR + 敘述的片段:虛擬 PLC 可以模擬,但沒有 PROGRAM 就無法匯出到任何廠牌 → 產生時一律要完整的 PROGRAM
+        return [Issue("error", 0, "the answer has no PROGRAM <name> ... END_PROGRAM wrapper; write one complete "
+                                  "PROGRAM (it is required for export to the target PLC)")]
+    try:
+        chunks = split(code)
+    except STError:
+        return []  # 語法錯誤(含只寫一半的 PROGRAM / END_PROGRAM):check 已列出
+    if chunks and not any(c["kind"] == "program" for c in chunks):
+        got = ", ".join(f"{c['kind'].upper()} {c['name'] or ''}".strip() for c in chunks)
+        return [Issue("error", 0, f"the answer has no PROGRAM ... END_PROGRAM (it only defined: {got}); "
+                                  "write the PROGRAM that declares and calls these POUs")]
+    return []
+
+
+def generate_checked(provider, requirement, tags_text="", vendor="iec", context=None, max_rounds=3,
+                     scenario=None, on_round=None):
+    """產生 → check(+情境驗證)→ 把 error 回饋 LLM 修正,最多 max_rounds 次修正。
+    scenario 為 JSON 字串/dict(見 scenario.py);靜態檢查通過後才執行情境。
+    on_round(round_no, code, issues) 於每一輪(含第 0 輪)評估後呼叫,供評測記錄每輪錯誤。
+    回傳 (code, issues, rounds);issues 為最後一輪結果(含 warning)。"""
+    system, user = build_prompt(requirement, tags_text, vendor, context)
+
+    def evaluate(code):
+        issues = check(code, vendor) + _missing_program(code)
+        if scenario is not None and not any(i.severity == "error" for i in issues):
+            issues = issues + _scenario_issues(code, scenario, vendor)
+        return issues
+
+    code = extract_st(provider.complete(system, user))
+    issues = evaluate(code)
+    rounds = 0
+    if on_round:
+        on_round(rounds, code, issues)
+    while rounds < max_rounds and any(i.severity == "error" for i in issues):
+        rounds += 1
+        errors = [i for i in issues if i.severity == "error"]
+        code = extract_st(provider.complete(system, build_repair_prompt(user, code, errors)))
+        issues = evaluate(code)
+        if on_round:
+            on_round(rounds, code, issues)
+    return code, issues, rounds
