@@ -67,6 +67,8 @@ from ..spec_studio.advanced_services import (
     run_st_scenario,
     verify_and_merge_workspace,
 )
+from ..spec_studio.import_back import run_import_back_audit
+from ..plc_adapter.hil_bridge import build_hil_tag_map
 from ..engine.sim_runner import SimulationRunner
 from ..plc_adapter import DirectPLCAdapter, PLCAdapterError, create_adapter
 from ..plc_adapter.hw_bridge import (
@@ -249,6 +251,15 @@ class ScenarioRunRequest(BaseModel):
 class WorkspaceVerifyMergeRequest(BaseModel):
     pous: list[dict[str, Any]]
     profile: str = "iec"
+
+
+class ImportBackRequest(BaseModel):
+    baseline_st: str
+    imported_code: str
+    control_spec: dict[str, Any] | None = None
+    unit_name: str | None = None
+    profile: str = "siemens-s7-1200"
+    engineer_note: str = ""
 
 
 class ExportBundleRequest(BaseModel):
@@ -684,6 +695,26 @@ def create_app(
             return await asyncio.to_thread(verify_and_merge_workspace, req.pous, profile=req.profile)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # --- TIA / Field-IDE Import-Back Audit & HIL Register Map ---
+    @app.post("/api/spec/import_back")
+    async def api_spec_import_back(req: ImportBackRequest) -> dict[str, Any]:
+        try:
+            return run_import_back_audit(
+                baseline_st=req.baseline_st,
+                imported_code=req.imported_code,
+                control_spec=req.control_spec,
+                unit_name=req.unit_name,
+                profile=req.profile,
+                engineer_note=req.engineer_note,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/hil/tag_map")
+    async def api_hil_tag_map() -> dict[str, Any]:
+        """Return deterministic OPC UA & Modbus TCP register map for the active 3D scene."""
+        return build_hil_tag_map(runner.wiring_map, runner.scene.scene_id)
 
     @app.post("/api/ladder/parse")
     async def api_parse_ladder(req: LadderParseRequest) -> dict[str, Any]:

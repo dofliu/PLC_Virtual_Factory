@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { RAGDocsTab } from './RAGDocsTab';
 import { ScenarioRunnerTab } from './ScenarioRunnerTab';
 import { MultiPOUWorkspaceTab } from './MultiPOUWorkspaceTab';
+import { ImportBackTab } from './ImportBackTab';
 
 interface SpecIO {
   name: string;
@@ -112,7 +113,7 @@ interface SpecStudioViewProps {
   onNotifyScenesChanged: () => void;
 }
 
-type SpecTab = 'io' | 'params' | 'logic' | 'safety' | 'qa' | 'st' | 'artifacts' | 'rag' | 'scenario' | 'workspace' | 'json';
+type SpecTab = 'io' | 'params' | 'logic' | 'safety' | 'qa' | 'st' | 'artifacts' | 'rag' | 'scenario' | 'workspace' | 'import_back' | 'json';
 
 const EXPORT_FORMATS = [
   { id: 'scl', label: 'Siemens SCL' },
@@ -638,6 +639,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                 ['scenario', '情境與覆蓋率'],
                 ['rag', 'SOP 文件 RAG'],
                 ['workspace', '多 POU 工作區'],
+                ['import_back', '反向驗收 (TIA)'],
                 ['json', '規格 JSON'],
               ] as Array<[SpecTab, string]>
             ).map(([k, lbl]) => (
@@ -666,6 +668,17 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                   setStCode(merged);
                   setTab('st');
                   setSuccessMsg('已將多 POU 合併後程式送入 ST 編輯與匯出頁籤');
+                }}
+              />
+            ) : tab === 'import_back' ? (
+              <ImportBackTab
+                baselineST={stCode}
+                controlSpec={spec}
+                unitName={unit?.name}
+                onApplySTToEditor={(code) => {
+                  setStCode(code);
+                  setTab('st');
+                  setSuccessMsg('已採納現場修改版 ST 至編輯器（無需重跑 AI）');
                 }}
               />
             ) : !unit ? (
