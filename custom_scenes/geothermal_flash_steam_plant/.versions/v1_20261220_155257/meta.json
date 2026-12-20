@@ -1,0 +1,10 @@
+{
+  "version_id": "v1_20261220_155257",
+  "version_num": 1,
+  "timestamp": "2026-12-20T15:52:57",
+  "instruction": "在底座四角加上高可見度安全黃黑防撞立柱（safety bollards），並在升壓變壓器旁加一盞隨併網狀態亮綠燈的併網指示燈柱，保留其他所有機構與動畫。",
+  "scope": "3d",
+  "changed_files": [
+    "cell_3d_plugin.js"
+  ]
+}

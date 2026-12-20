@@ -60,6 +60,13 @@ from ..spec_studio import (
     spec_to_tags_csv,
     validate_spec,
 )
+from ..spec_studio.advanced_services import (
+    RAGService,
+    list_workspace_examples,
+    load_workspace_example,
+    run_st_scenario,
+    verify_and_merge_workspace,
+)
 from ..engine.sim_runner import SimulationRunner
 from ..plc_adapter import DirectPLCAdapter, PLCAdapterError, create_adapter
 from ..plc_adapter.hw_bridge import (
@@ -221,6 +228,29 @@ class LadderParseRequest(BaseModel):
     max_rungs: int = Field(default=80, ge=1, le=200)
 
 
+class RAGAddRequest(BaseModel):
+    name: str
+    text: str
+
+
+class RAGSearchRequest(BaseModel):
+    query: str
+    k: int = Field(default=4, ge=1, le=10)
+
+
+class ScenarioRunRequest(BaseModel):
+    st_code: str
+    scenario: dict[str, Any]
+    profile: str = "iec"
+    fast_forward: bool = True
+    rack_config: dict[str, Any] | None = None
+
+
+class WorkspaceVerifyMergeRequest(BaseModel):
+    pous: list[dict[str, Any]]
+    profile: str = "iec"
+
+
 class ExportBundleRequest(BaseModel):
     st_code: str
     format: str = "scl"
@@ -269,6 +299,7 @@ def create_app(
         runner.start()
     hub = ConnectionHub()
     job_manager = BuildJobManager()
+    rag_service = RAGService()
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -589,6 +620,70 @@ def create_app(
     async def api_get_live_ladder(max_rungs: int = 80) -> dict[str, Any]:
         """Return deterministic Ladder Logic rungs for the currently loaded ST program."""
         return st_to_ladder(runner.st_code, max_rungs=max(1, min(200, max_rungs)))
+
+    # --- E9 RAG SOP Document Center ---
+    @app.get("/api/rag/status")
+    async def api_rag_status() -> dict[str, Any]:
+        return rag_service.status()
+
+    @app.post("/api/rag/sample")
+    async def api_rag_sample() -> dict[str, Any]:
+        try:
+            return rag_service.load_sample_sop()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/rag/add")
+    async def api_rag_add(req: RAGAddRequest) -> dict[str, Any]:
+        try:
+            return rag_service.add_document(req.name, req.text)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/rag/search")
+    async def api_rag_search(req: RAGSearchRequest) -> dict[str, Any]:
+        try:
+            return rag_service.search(req.query, k=req.k)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/rag/clear")
+    async def api_rag_clear() -> dict[str, Any]:
+        return rag_service.clear()
+
+    # --- E4 / E6 / E7 Deterministic Scenario Runner + CASE Coverage ---
+    @app.post("/api/scenario/run")
+    async def api_scenario_run(req: ScenarioRunRequest) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                run_st_scenario,
+                st_code=req.st_code,
+                scenario=req.scenario,
+                profile=req.profile,
+                fast_forward=req.fast_forward,
+                rack_config=req.rack_config,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # --- E8b Multi-POU Workspace ---
+    @app.get("/api/workspace/examples")
+    async def api_workspace_examples() -> dict[str, Any]:
+        return {"examples": list_workspace_examples()}
+
+    @app.get("/api/workspace/example/{example_id}")
+    async def api_workspace_example_detail(example_id: str) -> dict[str, Any]:
+        try:
+            return load_workspace_example(example_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/workspace/verify_merge")
+    async def api_workspace_verify_merge(req: WorkspaceVerifyMergeRequest) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(verify_and_merge_workspace, req.pous, profile=req.profile)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/ladder/parse")
     async def api_parse_ladder(req: LadderParseRequest) -> dict[str, Any]:

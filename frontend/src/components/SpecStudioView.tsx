@@ -1,4 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RAGDocsTab } from './RAGDocsTab';
+import { ScenarioRunnerTab } from './ScenarioRunnerTab';
+import { MultiPOUWorkspaceTab } from './MultiPOUWorkspaceTab';
 
 interface SpecIO {
   name: string;
@@ -109,7 +112,7 @@ interface SpecStudioViewProps {
   onNotifyScenesChanged: () => void;
 }
 
-type SpecTab = 'io' | 'params' | 'logic' | 'safety' | 'qa' | 'st' | 'artifacts' | 'json';
+type SpecTab = 'io' | 'params' | 'logic' | 'safety' | 'qa' | 'st' | 'artifacts' | 'rag' | 'scenario' | 'workspace' | 'json';
 
 const EXPORT_FORMATS = [
   { id: 'scl', label: 'Siemens SCL' },
@@ -632,6 +635,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                 ['qa', `待確認問題 (${unit?.open_questions?.length ?? 0})`],
                 ['st', 'ST 程式與匯出'],
                 ['artifacts', '派生資產 (E14)'],
+                ['scenario', '情境與覆蓋率'],
+                ['rag', 'SOP 文件 RAG'],
+                ['workspace', '多 POU 工作區'],
                 ['json', '規格 JSON'],
               ] as Array<[SpecTab, string]>
             ).map(([k, lbl]) => (
@@ -642,7 +648,27 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
           </div>
 
           <div className="spec-panel">
-            {!unit ? (
+            {tab === 'rag' ? (
+              <RAGDocsTab
+                onApplyContext={(ctx) => {
+                  setRequirement((prev) => `${prev}\n\n【參考廠內 SOP】\n${ctx}`.trim());
+                  setSuccessMsg('已將 SOP 檢索結果附入客戶需求欄，可直接點選「AI 產生規格草稿」');
+                }}
+              />
+            ) : tab === 'scenario' ? (
+              <ScenarioRunnerTab
+                stCode={stCode}
+                derivedSkeleton={artifacts?.scenario_skeleton ?? null}
+              />
+            ) : tab === 'workspace' ? (
+              <MultiPOUWorkspaceTab
+                onMergedST={(merged) => {
+                  setStCode(merged);
+                  setTab('st');
+                  setSuccessMsg('已將多 POU 合併後程式送入 ST 編輯與匯出頁籤');
+                }}
+              />
+            ) : !unit ? (
               <div className="spec-empty">請先載入範例規格，或輸入客戶需求點選「AI 產生規格草稿」。</div>
             ) : tab === 'io' ? (
               <div className="spec-table-wrap">

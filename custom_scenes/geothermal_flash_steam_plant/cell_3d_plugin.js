@@ -25,6 +25,7 @@ function buildCustomCell(THREE, ctx) {
   const ledPump = makeLedMat(0x22c55e);
   const ledBreaker = makeLedMat(0xf59e0b);
   const ledFault = makeLedMat(0xef4444);
+  const ledGridPost = makeLedMat(0x22c55e);
 
   function addMesh(parent, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
     disposables.push(geo);
@@ -64,6 +65,32 @@ function buildCustomCell(THREE, ctx) {
     return mkMat(0xffffff, 0.25, 0.4, { map: tex });
   }
 
+  function makeHazardBollardMat() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#eab308';
+    g.fillRect(0, 0, 128, 256);
+    g.fillStyle = '#111827';
+    for (let y = -128; y < 384; y += 64) {
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(128, y + 64);
+      g.lineTo(128, y + 96);
+      g.lineTo(0, y + 32);
+      g.closePath();
+      g.fill();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 1.5);
+    disposables.push(tex);
+    return mkMat(0xffffff, 0.3, 0.38, { map: tex });
+  }
+  const matHazardBollard = makeHazardBollardMat();
+
   // Main Skid Deck & Grounded Leveling Feet: tx in [-1.22, +1.52], tz in [-0.28, +0.56], ty >= 0
   const skidGroup = new THREE.Group();
   root.add(skidGroup);
@@ -75,6 +102,12 @@ function buildCustomCell(THREE, ctx) {
       addMesh(skidGroup, new THREE.CylinderGeometry(0.042, 0.05, 0.014, 16), M.darkSteel, fx, 0.007, fz);
       addMesh(skidGroup, new THREE.CylinderGeometry(0.018, 0.018, 0.025, 12), M.chrome, fx, 0.022, fz);
     }
+  }
+  // High-visibility Yellow/Black Safety Bollards at the 4 corners of the base (grounded at ty = 0.0)
+  for (const [bx, bz] of [[-1.20, -0.25], [-1.20, 0.53], [1.50, -0.25], [1.50, 0.53]]) {
+    addMesh(skidGroup, new THREE.BoxGeometry(0.095, 0.014, 0.095), M.darkSteel, bx, 0.007, bz);
+    addMesh(skidGroup, new THREE.CylinderGeometry(0.032, 0.032, 0.50, 18), matHazardBollard, bx, 0.264, bz);
+    addMesh(skidGroup, new THREE.SphereGeometry(0.033, 16, 12), M.safetyYellow, bx, 0.514, bz);
   }
   const mainPlateMat = makeNameplate('CELL-AI GEOTHERMAL PLANT', 'FLASH-STEAM 4.5MW · 3000 RPM');
   addMesh(skidGroup, new THREE.BoxGeometry(0.56, 0.15, 0.016), mainPlateMat, 0.22, 0.17, 0.558, -0.18, 0, 0);
@@ -239,6 +272,15 @@ function buildCustomCell(THREE, ctx) {
   txGroup.add(breakerPivot);
   addMesh(breakerPivot, new THREE.BoxGeometry(0.026, 0.13, 0.022), M.safetyOrange, 0, 0.055, 0);
   addMesh(txGroup, new THREE.SphereGeometry(0.024, 12, 12), ledBreaker, 0.06, 0.35, 0.30);
+
+  // Dedicated Grid-Sync Indicator Light Post next to Step-Up Transformer (lights bright green on grid sync)
+  addMesh(txGroup, new THREE.CylinderGeometry(0.045, 0.052, 0.024, 16), M.darkSteel, 0.27, 0.012, 0.22);
+  addMesh(txGroup, new THREE.CylinderGeometry(0.016, 0.016, 0.64, 14), M.chrome, 0.27, 0.34, 0.22);
+  addMesh(txGroup, new THREE.CylinderGeometry(0.042, 0.036, 0.035, 18), M.darkSteel, 0.27, 0.66, 0.22);
+  addMesh(txGroup, new THREE.CylinderGeometry(0.038, 0.038, 0.11, 18), ledGridPost, 0.27, 0.73, 0.22);
+  addMesh(txGroup, new THREE.CylinderGeometry(0.046, 0.046, 0.13, 18), M.glass, 0.27, 0.73, 0.22);
+  addMesh(txGroup, new THREE.CylinderGeometry(0.042, 0.048, 0.025, 18), M.darkSteel, 0.27, 0.80, 0.22);
+
   ctx.registerPickable(txGroup, 'stepup_transformer_breaker');
 
   // Interconnecting Process Piping & Power Busbars
@@ -257,6 +299,7 @@ function buildCustomCell(THREE, ctx) {
   function update(state, dt, elapsed) {
     const c = state?.world?.custom || {};
     const plcOut = state?.plc?.outputs || {};
+    const plcIn = state?.plc?.inputs || {};
 
     const wellBar = Number(c.well_pressure_bar ?? 10.8);
     const rpm = Number(c.turbine_rpm ?? 0);
@@ -272,8 +315,8 @@ function buildCustomCell(THREE, ctx) {
     const mistAmt = Number(c.cooling_tower_mist ?? (fanRun ? 1 : 0));
     const pumpRun = Boolean(c.reinj_pump_running || plcOut.Q_ReinjPumpRun);
     const pumpPct = Number(c.reinj_flow_pct ?? 0);
-    const breakerClosed = Boolean(c.breaker_closed || plcOut.Q_GridBreakerClose);
-    const gridSync = Boolean(c.grid_synchronized);
+    const breakerClosed = Boolean(c.breaker_closed || plcOut.Q_GridBreakerClose || plcIn.I_BreakerClosed);
+    const gridSync = Boolean(c.grid_synchronized || (breakerClosed && powerMw > 0.1));
     const overspeed = rpm > 3250;
 
     // 1. Main Steam Valve Stem, Handwheel & Pressure Gauge
@@ -328,11 +371,15 @@ function buildCustomCell(THREE, ctx) {
     }
     ledPump.emissiveIntensity = pumpRun ? 2.3 : 0.2;
 
-    // 6. Grid Breaker Knife Lever & Synchronization Indicator
+    // 6. Grid Breaker Knife Lever & Grid-Sync Indicator Light Post
     breakerPivot.rotation.z = breakerClosed ? 0.0 : -0.68;
     ledBreaker.color.setHex(gridSync ? 0x22c55e : 0xf59e0b);
     ledBreaker.emissive.setHex(gridSync ? 0x22c55e : 0xf59e0b);
     ledBreaker.emissiveIntensity = breakerClosed ? 2.6 : 0.25;
+
+    ledGridPost.color.setHex(gridSync ? 0x22c55e : 0x166534);
+    ledGridPost.emissive.setHex(0x22c55e);
+    ledGridPost.emissiveIntensity = gridSync ? 2.8 : 0.08;
   }
 
   function dispose() {
