@@ -1,12 +1,15 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SceneState } from '../types/sceneState';
 import { getDeviceById } from '../config/deviceBindings';
 import { PLCRackMonitor } from './PLCRackMonitor';
 import { WatchTable } from './WatchTable';
 import { LiveSTView } from './LiveSTView';
 import { LiveLadderView } from './LiveLadderView';
+import { WaveformMonitor, WaveformSample } from './WaveformMonitor';
 
-export type WorkbenchTab = 'rack' | 'watch' | 'livest' | 'ladder' | 'json';
+export type WorkbenchTab = 'rack' | 'watch' | 'livest' | 'ladder' | 'waveform' | 'json';
+
+const MAX_WF_SAMPLES = 600;
 
 interface BottomWorkbenchProps {
   state: SceneState | null;
@@ -34,6 +37,53 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
   const draggingRef = useRef(false);
   const startYRef = useRef(0);
   const startHRef = useRef(268);
+
+  // Continuous ring-buffer recording across all tabs so Waveform opens with live history
+  const wfSamplesRef = useRef<WaveformSample[]>([]);
+  const wfLastSceneRef = useRef<string | null>(null);
+  const wfLastTimeRef = useRef<number>(-1);
+  const wfLastStateLblRef = useRef<string>('');
+  const [wfVersion, setWfVersion] = useState(0);
+
+  useEffect(() => {
+    if (!state) return;
+    const t_s = (state.sim.sim_time_ms ?? 0) / 1000;
+    const sid = state.scene_id;
+    if (wfLastSceneRef.current !== sid || t_s < wfLastTimeRef.current - 0.05) {
+      wfSamplesRef.current = [];
+      wfLastSceneRef.current = sid;
+      wfLastTimeRef.current = -1;
+      wfLastStateLblRef.current = '';
+    }
+    const stateLbl = state.plc.state_label || '';
+    const stateChanged = stateLbl !== wfLastStateLblRef.current;
+    if (wfLastTimeRef.current >= 0 && !stateChanged && t_s - wfLastTimeRef.current < 0.095) {
+      return;
+    }
+    wfLastTimeRef.current = t_s;
+    wfLastStateLblRef.current = stateLbl;
+
+    const values: Record<string, boolean | number | string> = {
+      STATE: stateLbl,
+    };
+    for (const [k, v] of Object.entries(state.plc.inputs || {})) {
+      if (typeof v === 'boolean' || typeof v === 'number') values[k] = v;
+    }
+    for (const [k, v] of Object.entries(state.plc.outputs || {})) {
+      if (typeof v === 'boolean' || typeof v === 'number') values[k] = v;
+    }
+    wfSamplesRef.current.push({ t_s, values });
+    if (wfSamplesRef.current.length > MAX_WF_SAMPLES) {
+      wfSamplesRef.current.splice(0, wfSamplesRef.current.length - MAX_WF_SAMPLES);
+    }
+    setWfVersion((v) => v + 1);
+  }, [state]);
+
+  const clearWaveform = () => {
+    wfSamplesRef.current = [];
+    wfLastTimeRef.current = -1;
+    setWfVersion((v) => v + 1);
+  };
 
   const selectedDevice = getDeviceById(selectedDeviceId);
 
@@ -118,6 +168,15 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
             }}
           >
             階梯圖即時監控
+          </button>
+          <button
+            className={`wb-tab ${tab === 'waveform' && open ? 'active' : ''}`}
+            onClick={() => {
+              setTab('waveform');
+              if (!open) onToggleOpen();
+            }}
+          >
+            數位波形圖
           </button>
           <button
             className={`wb-tab ${tab === 'json' && open ? 'active' : ''}`}
@@ -217,6 +276,16 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
           {tab === 'ladder' && (
             <LiveLadderView
               state={state}
+              selectedTag={selectedTag}
+              onSelectDevice={onSelectDevice}
+            />
+          )}
+          {tab === 'waveform' && (
+            <WaveformMonitor
+              state={state}
+              samples={wfSamplesRef.current}
+              sampleVersion={wfVersion}
+              onClearBuffer={clearWaveform}
               selectedTag={selectedTag}
               onSelectDevice={onSelectDevice}
             />

@@ -59,6 +59,28 @@ export const ScenarioRunnerTab: React.FC<ScenarioRunnerTabProps> = ({ stCode, de
   const cov = result?.coverage;
   const covPct = cov?.percent ?? cov?.pct;
 
+  // Build compact step-based waveform tracks from scenario execution result
+  const scenarioTracks = React.useMemo(() => {
+    const steps: any[] = result?.steps || [];
+    if (steps.length === 0) return [];
+    const varNames = new Set<string>();
+    for (const s of steps) {
+      for (const k of Object.keys(s.set || {})) varNames.add(k);
+      for (const c of s.checks || []) if (c.var) varNames.add(c.var);
+    }
+    const lastVal: Record<string, any> = {};
+    const names = Array.from(varNames).slice(0, 12);
+    return names.map((nm) => {
+      const cells = steps.map((s) => {
+        if (s.set && nm in s.set) lastVal[nm] = s.set[nm];
+        const chk = (s.checks || []).find((c: any) => c.var === nm);
+        if (chk && chk.actual !== undefined) lastVal[nm] = chk.actual;
+        return { step: s.step || s.name || '', val: lastVal[nm] };
+      });
+      return { name: nm, cells };
+    });
+  }, [result]);
+
   return (
     <div className="spec-sections">
       <div className="adv-bar">
@@ -132,6 +154,36 @@ export const ScenarioRunnerTab: React.FC<ScenarioRunnerTabProps> = ({ stCode, de
           )}
         </div>
       </div>
+
+      {scenarioTracks.length > 0 && (
+        <div className="spec-card" style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 6 }}>
+            情境步驟波形時序預覽（共 {result.steps.length} 步）
+          </div>
+          <div className="sc-wf-grid">
+            {scenarioTracks.map((tr) => (
+              <div key={tr.name} className="sc-wf-row">
+                <span className="sc-wf-lbl mono">{tr.name}</span>
+                <div className="sc-wf-cells">
+                  {tr.cells.map((c, idx) => {
+                    const isBool = typeof c.val === 'boolean';
+                    const cls = isBool ? (c.val ? 'high' : 'low') : 'num';
+                    return (
+                      <span
+                        key={idx}
+                        className={`sc-wf-cell ${cls}`}
+                        title={`${c.step}: ${String(c.val ?? '—')}`}
+                      >
+                        {isBool ? (c.val ? '1' : '0') : c.val === undefined ? '·' : String(c.val)}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

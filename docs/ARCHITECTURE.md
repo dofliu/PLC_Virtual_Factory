@@ -123,6 +123,8 @@ flowchart LR
 | **3D 虛擬試車** | 模式 A / B / C-1（匯入）/ C-2（AI 建廠 + 600-tick 物料流稽核） | ✅ 完成（已跨領域實測） | `custom_generator.py`, `SceneConfiguratorModal.tsx` |
 | **3D 虛擬試車** | 模式 C+ 增量修訂 + 版本快照一鍵還原 | ✅ 完成（已真實 LLM 驗證） | `scene_refiner.py`, `RefineSceneCard.tsx` |
 | **3D 虛擬試車** | 即時亮燈階梯圖監控（AST 確定性轉繪 · 50 Hz 亮綠燈） | ✅ 完成（已瀏覽器驗證） | `st_to_ladder.py`, `LiveLadderView.tsx` |
-| **後續可擴充** | 互動式數位波形圖（Waveform Plot） | ⏳ 規劃中 | — |
+| **3D 虛擬試車** | 互動式數位波形圖與類比趨勢圖（釘選/篩選/凍結/匯出 CSV） | ✅ 完成（已瀏覽器驗證） | `WaveformMonitor.tsx`, `ScenarioRunnerTab.tsx` |
+| **工程閉環** | TIA 修改版反向匯入驗收 & OPC UA/Modbus HIL 點位表 | ✅ 完成（已單元測試驗證） | `import_back.py`, `hil_bridge.py`, `ImportBackTab.tsx` |
 | **後續可擴充** | 視覺化編輯階梯圖 → 確定性轉回 ST（LD → ST） | ⏳ 規劃中 | — |
+| **後續可擴充** | 即時 OPC UA / Modbus TCP Live HIL 連線驅動 3D | ⏳ 規劃中 | `hil_bridge.py` |
 | **後續可擴充** | 大型廠區漫遊模式（Plant Scale Mode） | ⏳ 規劃中 | `skills/threejs-industrial-cell/SKILL.md` |
