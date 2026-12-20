@@ -42,6 +42,20 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   const [doorOpen, setDoorOpen] = useState(true);
   const [showWiring, setShowWiring] = useState(true);
   const [projectedAnchor, setProjectedAnchor] = useState<ProjectedAnchor | null>(null);
+  const [sceneSwitching, setSceneSwitching] = useState(false);
+  const prevSceneRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    const sid = state?.scene_id;
+    if (!sid) return;
+    if (prevSceneRef.current && prevSceneRef.current !== sid) {
+      setSceneSwitching(true);
+      const t = window.setTimeout(() => setSceneSwitching(false), 550);
+      prevSceneRef.current = sid;
+      return () => window.clearTimeout(t);
+    }
+    prevSceneRef.current = sid;
+  }, [state?.scene_id]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -125,6 +139,14 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
 
   return (
     <div className="viewport-shell">
+      {sceneSwitching && viewMode === '3d' && (
+        <div className="scene-loading-veil" aria-live="polite">
+          <div className="scene-loading-pill">
+            <span className="spec-spinner" />
+            <span>正在載入 3D 工作站外掛...</span>
+          </div>
+        </div>
+      )}
       {/* Top-Left Compact Telemetry Overlay */}
       <div className="hud-top-left">
         <div className={`status-chip ${isAlarm ? 'alarm' : activeRun ? 'running' : 'idle'}`}>

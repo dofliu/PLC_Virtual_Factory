@@ -4,8 +4,9 @@ import { getDeviceById } from '../config/deviceBindings';
 import { PLCRackMonitor } from './PLCRackMonitor';
 import { WatchTable } from './WatchTable';
 import { LiveSTView } from './LiveSTView';
+import { LiveLadderView } from './LiveLadderView';
 
-export type WorkbenchTab = 'rack' | 'watch' | 'livest' | 'json';
+export type WorkbenchTab = 'rack' | 'watch' | 'livest' | 'ladder' | 'json';
 
 interface BottomWorkbenchProps {
   state: SceneState | null;
@@ -110,6 +111,15 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
             ST 即時線上監控
           </button>
           <button
+            className={`wb-tab ${tab === 'ladder' && open ? 'active' : ''}`}
+            onClick={() => {
+              setTab('ladder');
+              if (!open) onToggleOpen();
+            }}
+          >
+            階梯圖即時監控
+          </button>
+          <button
             className={`wb-tab ${tab === 'json' && open ? 'active' : ''}`}
             onClick={() => {
               setTab('json');
@@ -204,6 +214,13 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
             />
           )}
           {tab === 'livest' && <LiveSTView state={state} onReloaded={onReloaded} />}
+          {tab === 'ladder' && (
+            <LiveLadderView
+              state={state}
+              selectedTag={selectedTag}
+              onSelectDevice={onSelectDevice}
+            />
+          )}
           {tab === 'json' && (
             <pre className="json-viewer full-json">
               {state

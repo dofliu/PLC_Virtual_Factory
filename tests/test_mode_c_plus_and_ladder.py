@@ -1,0 +1,104 @@
+"""Tests for Mode C+ Incremental Refinement (Impact Analysis & Snapshots/Rollback)
+and Deterministic ST -> Ladder Logic AST extraction.
+"""
+
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / "backend"
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from virtual_factory.ai_builder.scene_refiner import (
+    analyze_refine_impact,
+    create_scene_snapshot,
+    list_scene_versions,
+    rollback_scene_version,
+)
+from virtual_factory.config import CUSTOM_SCENES_DIR
+from virtual_factory.ladder import st_to_ladder
+from virtual_factory.server.app import create_app
+
+
+def test_refine_impact_analyzer_classifies_scopes() -> None:
+    assert analyze_refine_impact("把護欄顏色改成高可見安全黃") == "3d"
+    assert analyze_refine_impact("把輸送帶速度提升到 1.2 m/s 並調整卡料門檻") == "physics"
+    assert analyze_refine_impact("修改啟動延時邏輯從 3 秒改成 5 秒") == "logic"
+    assert analyze_refine_impact("加一站視覺檢測並新增感測器點位與 SM 1221") == "full"
+    assert analyze_refine_impact("anything", requested_scope="3d") == "3d"
+
+
+def test_snapshot_and_rollback_roundtrip() -> None:
+    src = CUSTOM_SCENES_DIR / "geothermal_flash_steam_plant"
+    if not src.is_dir():
+        return
+    tmp_id = "zz_tmp_snapshot_test"
+    tmp_dir = CUSTOM_SCENES_DIR / tmp_id
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+    shutil.copytree(src, tmp_dir)
+    try:
+        orig_st = (tmp_dir / "program.st").read_text(encoding="utf-8")
+        ver_id = create_scene_snapshot(
+            tmp_id, instruction="test backup", scope="logic", changed_files=["program.st"]
+        )
+        versions = list_scene_versions(tmp_id)
+        assert any(v["version_id"] == ver_id for v in versions)
+
+        # Mutate program.st then roll back
+        (tmp_dir / "program.st").write_text("PROGRAM Mutated\nEND_PROGRAM\n", encoding="utf-8")
+        assert "Mutated" in (tmp_dir / "program.st").read_text(encoding="utf-8")
+
+        res = rollback_scene_version(tmp_id, ver_id)
+        assert res["ok"] is True
+        assert (tmp_dir / "program.st").read_text(encoding="utf-8") == orig_st
+    finally:
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir)
+
+
+def test_live_ladder_extraction_and_rest_api() -> None:
+    st_code = """
+PROGRAM DemoLD
+VAR_INPUT
+  I_StartPB : BOOL;
+  I_EStopOk : BOOL;
+END_VAR
+VAR_OUTPUT
+  Q_Motor : BOOL;
+  Q_Alarm : BOOL;
+END_VAR
+VAR
+  tRun : TON;
+END_VAR
+tRun(IN := I_StartPB AND I_EStopOk, PT := T#3s);
+Q_Motor := (I_StartPB OR Q_Motor) AND I_EStopOk;
+Q_Alarm := tRun.Q AND NOT I_EStopOk;
+END_PROGRAM
+"""
+    ld = st_to_ladder(st_code)
+    assert ld["ok"] is True
+    assert ld["program_name"] == "DemoLD"
+    assert ld["rung_count"] == 3
+    assert ld["rungs"][0]["kind"] == "fb"
+    assert ld["rungs"][0]["fb_type"] == "TON"
+    assert ld["rungs"][1]["kind"] == "coil"
+    assert ld["rungs"][1]["target"] == "Q_Motor"
+
+    app = create_app(scene_id="conveyor_sorting", auto_start=False)
+    with TestClient(app) as client:
+        r = client.get("/api/ladder")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ok"] is True
+        assert data["rung_count"] >= 3
+
+        rp = client.post("/api/ladder/parse", json={"st_code": st_code})
+        assert rp.status_code == 200
+        assert rp.json()["rung_count"] == 3

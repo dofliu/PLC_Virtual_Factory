@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RackModuleSpec, SceneCatalogItem, SceneState } from '../types/sceneState';
+import { RefineSceneCard } from './RefineSceneCard';
 import { IconClose } from './Icons';
 
 interface SceneConfiguratorModalProps {
@@ -1072,6 +1073,18 @@ export const SceneConfiguratorModal: React.FC<SceneConfiguratorModalProps> = ({
                     )}
                   </div>
                 )}
+
+                {/* Mode C+ Incremental Scene Refinement & Version Rollback */}
+                <RefineSceneCard
+                  scenes={customScenes}
+                  activeSceneId={state?.scene_id}
+                  provider={aiProvider}
+                  model={aiModelSelect === '__custom__' ? aiCustomModel.trim() : aiModelSelect || undefined}
+                  onRefined={(sid) => {
+                    onScenesChanged?.();
+                    handleSwitchToScene(sid);
+                  }}
+                />
 
                 {/* Saved AI Custom Scenes Management Strip */}
                 {customScenes.length > 0 && (

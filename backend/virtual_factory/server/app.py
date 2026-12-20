@@ -36,6 +36,8 @@ from pydantic import BaseModel, Field
 from ..ai_builder.custom_loader import delete_custom_scene_package
 from ..ai_builder.job_manager import BuildJobManager
 from ..ai_builder.llm_client import get_provider_catalog
+from ..ai_builder.scene_refiner import list_scene_versions, rollback_scene_version
+from ..ladder import st_to_ladder
 from ..config import (
     CUSTOM_SCENES_DIR,
     DEFAULT_PLC_HTTP_URL,
@@ -198,6 +200,25 @@ class SpecGenerateSTRequest(BaseModel):
     profile: str = "siemens-s7-1200"
     api_key: str | None = None
     base_url: str | None = None
+
+
+class AIRefineSceneRequest(BaseModel):
+    scene_id: str
+    instruction: str
+    scope: str = "auto"
+    provider: str = "openai"
+    model: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class RollbackSceneRequest(BaseModel):
+    version_id: str
+
+
+class LadderParseRequest(BaseModel):
+    st_code: str
+    max_rungs: int = Field(default=80, ge=1, le=200)
 
 
 class ExportBundleRequest(BaseModel):
@@ -563,6 +584,49 @@ def create_app(
             base_url=req.base_url,
         )
         return {"ok": True, "job_id": job.job_id, "job": job.to_dict()}
+
+    @app.get("/api/ladder")
+    async def api_get_live_ladder(max_rungs: int = 80) -> dict[str, Any]:
+        """Return deterministic Ladder Logic rungs for the currently loaded ST program."""
+        return st_to_ladder(runner.st_code, max_rungs=max(1, min(200, max_rungs)))
+
+    @app.post("/api/ladder/parse")
+    async def api_parse_ladder(req: LadderParseRequest) -> dict[str, Any]:
+        return st_to_ladder(req.st_code, max_rungs=req.max_rungs)
+
+    @app.post("/api/ai/custom_scene/refine")
+    async def start_ai_refine_scene(req: AIRefineSceneRequest) -> dict[str, Any]:
+        """Mode C+: incrementally refine an existing custom scene in-place with version backup."""
+        if not req.instruction.strip():
+            raise HTTPException(status_code=400, detail="請輸入欲修改或擴充的內容指示")
+        job = job_manager.start_refine_job(
+            scene_id=req.scene_id,
+            instruction=req.instruction,
+            scope=req.scope,
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+        )
+        return {"ok": True, "job_id": job.job_id, "job": job.to_dict()}
+
+    @app.get("/api/custom_cell/{scene_id}/versions")
+    async def api_list_scene_versions(scene_id: str) -> dict[str, Any]:
+        try:
+            return {"ok": True, "scene_id": scene_id, "versions": list_scene_versions(scene_id)}
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/custom_cell/{scene_id}/rollback")
+    async def api_rollback_scene_version(scene_id: str, req: RollbackSceneRequest) -> dict[str, Any]:
+        try:
+            res = rollback_scene_version(scene_id, req.version_id)
+            if runner.scene.scene_id == scene_id:
+                runner.switch_scene(create_scene(scene_id))
+                await _push_state()
+            return res
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/ai/jobs/{job_id}")
     async def get_ai_job(job_id: str) -> dict[str, Any]:

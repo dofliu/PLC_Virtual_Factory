@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .custom_generator import GenerationResult, generate_custom_production_line
+from .scene_refiner import RefineResult, refine_existing_scene
 
 
 @dataclass
@@ -114,6 +115,73 @@ class BuildJobManager:
                     job.logs.append(f"[ERR] {exc}")
 
         t = threading.Thread(target=_worker, name=f"ai-build-{job_id}", daemon=True)
+        t.start()
+        return job
+
+    def start_refine_job(
+        self,
+        *,
+        scene_id: str,
+        instruction: str,
+        scope: str = "auto",
+        provider: str = "openai",
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> BuildJob:
+        job_id = uuid.uuid4().hex[:12]
+        job = BuildJob(
+            job_id=job_id,
+            status="running",
+            stage="starting",
+            progress=5,
+            message=f"初始化模式 C+ 增量修訂 ({scene_id})...",
+            provider=provider,
+            model=model,
+        )
+        with self._lock:
+            self._jobs[job_id] = job
+
+        def _worker() -> None:
+            def _on_progress(stage: str, pct: int, msg: str) -> None:
+                with self._lock:
+                    job.stage = stage
+                    job.progress = pct
+                    job.message = msg
+                    job.logs.append(f"[{pct:3d}%] {msg}")
+
+            try:
+                res: RefineResult = refine_existing_scene(
+                    scene_id=scene_id,
+                    instruction=instruction,
+                    scope=scope,
+                    provider=provider,
+                    model=model,
+                    api_key=api_key,
+                    base_url=base_url,
+                    on_progress=_on_progress,
+                )
+                with self._lock:
+                    job.status = "completed"
+                    job.stage = "done"
+                    job.progress = 100
+                    job.result = {
+                        "scene_id": res.scene_id,
+                        "scene_name": res.scene_name,
+                        "scope": res.scope,
+                        "backup_version_id": res.backup_version_id,
+                        "changed_files": res.changed_files,
+                        "elapsed_s": res.elapsed_s,
+                    }
+            except Exception as exc:
+                with self._lock:
+                    job.status = "failed"
+                    job.stage = "failed"
+                    job.error = str(exc)
+                    job.message = f"增量修訂失敗：{exc}"
+                    job.logs.append(f"[ERR] {exc}")
+
+        t = threading.Thread(target=_worker, name=f"ai-refine-{job_id}", daemon=True)
         t.start()
         return job
 
