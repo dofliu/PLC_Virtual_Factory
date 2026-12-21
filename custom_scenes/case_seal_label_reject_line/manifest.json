@@ -1,0 +1,321 @@
+{
+  "scene_name": "CELL-AI · 紙箱封箱貼標與不良剔除線",
+  "description": "進料輸送帶將紙箱送至擋料氣缸定位，貼標機頭下降貼標後放行，經標籤檢驗光電判定，漏貼不良品由剔除氣缸推入收集箱，良品直接流出計數。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1214C DC/DC/DC"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1221 DI8",
+      "role": "di",
+      "label": "插槽 2 · SM 1221 DI8"
+    }
+  ],
+  "faults": [
+    {
+      "id": "box_jam",
+      "label": "紙箱卡料",
+      "description": "紙箱於輸送帶/擋料處卡住，警報碼 2",
+      "category": "mechanical"
+    },
+    {
+      "id": "reject_cyl_stuck",
+      "label": "剔除氣缸卡死",
+      "description": "剔除氣缸推出或回縮逾時，警報碼 3",
+      "category": "mechanical"
+    },
+    {
+      "id": "labeler_fault",
+      "label": "貼標機故障",
+      "description": "貼標機頭升降逾時或無法貼標，警報碼 5",
+      "category": "electrical"
+    },
+    {
+      "id": "motor_overload",
+      "label": "馬達過載",
+      "description": "輸送帶馬達熱過載保護跳脫，警報碼 4",
+      "category": "electrical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "FEED (輸送帶進料)",
+    "20": "GATE_CLOSE (擋料氣缸關閉)",
+    "30": "LABEL_DOWN (貼標機頭下降貼標)",
+    "40": "LABEL_UP (貼標機頭回升)",
+    "50": "GATE_OPEN (擋料氣缸放行)",
+    "60": "INSPECT (標籤檢驗)",
+    "70": "REJECT_FWD (剔除氣缸推出)",
+    "80": "REJECT_BACK (剔除氣缸回縮)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "紙箱卡料 / 擋料氣缸逾時",
+    "3": "剔除氣缸卡死",
+    "4": "輸送帶馬達過載",
+    "5": "貼標機故障"
+  },
+  "hud_metrics": [
+    {
+      "label": "良品數",
+      "key": "C_GoodCount",
+      "source": "plc",
+      "unit": "箱",
+      "sub": "累計良品"
+    },
+    {
+      "label": "不良剔除數",
+      "key": "C_RejectCount",
+      "source": "plc",
+      "unit": "箱",
+      "sub": "累計剔除"
+    },
+    {
+      "label": "循環數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "次",
+      "sub": "累計循環"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_box",
+      "label": "+ 補充紙箱",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空成品/收集箱",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "feed_conveyor",
+      "label": "進料滾筒輸送帶",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.15,
+        1.0
+      ],
+      "highlightRadius": 0.45,
+      "tags": [
+        "Q_ConveyorMotor",
+        "I_MotorOL"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tFeed",
+        "tOverload"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DI.13"
+      ],
+      "description": "紙箱進料與出料輸送，含馬達過載保護"
+    },
+    {
+      "id": "stop_gate",
+      "label": "擋料氣缸",
+      "category": "actuator",
+      "worldAnchor": [
+        1.5,
+        0.3,
+        1.0
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "Q_GateCyl",
+        "I_GateClosedLS",
+        "I_GateOpenLS",
+        "I_BoxAtGate"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tGateClose",
+        "tGateOpen"
+      ],
+      "ledIds": [
+        "DQ.1",
+        "DI.4",
+        "DI.5",
+        "DI.6"
+      ],
+      "description": "紙箱到位定位與放行"
+    },
+    {
+      "id": "labeler_head",
+      "label": "頂部貼標機頭",
+      "category": "actuator",
+      "worldAnchor": [
+        2.0,
+        1.0,
+        1.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_LabelerDown",
+        "Q_LabelApply",
+        "I_LabelDownLS",
+        "I_LabelUpLS"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tLabelDown",
+        "tLabelUp"
+      ],
+      "ledIds": [
+        "DQ.2",
+        "DQ.3",
+        "DI.7",
+        "DI.8"
+      ],
+      "description": "貼標機頭下降貼標與回升"
+    },
+    {
+      "id": "label_check_pe",
+      "label": "標籤檢驗光電",
+      "category": "sensor",
+      "worldAnchor": [
+        3.0,
+        0.5,
+        1.0
+      ],
+      "highlightRadius": 0.3,
+      "tags": [
+        "I_LabelOkPE"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tInspect"
+      ],
+      "ledIds": [
+        "DI.9"
+      ],
+      "description": "檢測紙箱是否已貼標，漏貼判定為不良品"
+    },
+    {
+      "id": "reject_pusher",
+      "label": "不良品剔除氣缸",
+      "category": "actuator",
+      "worldAnchor": [
+        3.6,
+        0.3,
+        1.0
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "Q_RejectPush",
+        "I_RejectFwdLS",
+        "I_RejectBackLS"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tRejFwd",
+        "tRejBack"
+      ],
+      "ledIds": [
+        "DQ.4",
+        "DI.10",
+        "DI.11"
+      ],
+      "description": "將漏貼不良品推入收集箱"
+    },
+    {
+      "id": "reject_bin",
+      "label": "不良品收集箱",
+      "category": "bin",
+      "worldAnchor": [
+        3.6,
+        0.1,
+        2.0
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "C_RejectCount"
+      ],
+      "internals": [],
+      "timers": [],
+      "ledIds": [],
+      "description": "收集被剔除的不良紙箱"
+    },
+    {
+      "id": "good_out_pe",
+      "label": "良品出料光電",
+      "category": "sensor",
+      "worldAnchor": [
+        4.5,
+        0.4,
+        1.0
+      ],
+      "highlightRadius": 0.3,
+      "tags": [
+        "I_GoodOutPE",
+        "C_GoodCount"
+      ],
+      "internals": [],
+      "timers": [],
+      "ledIds": [
+        "DI.12"
+      ],
+      "description": "良品流出計數"
+    },
+    {
+      "id": "tower_light",
+      "label": "三色燈塔與蜂鳴器",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.2,
+        -0.6
+      ],
+      "highlightRadius": 0.3,
+      "tags": [
+        "Q_TowerGreen",
+        "Q_TowerYellow",
+        "Q_TowerRed",
+        "Q_Buzzer"
+      ],
+      "internals": [],
+      "timers": [],
+      "ledIds": [
+        "DQ.5",
+        "DQ.6",
+        "DQ.7",
+        "DQ.8"
+      ],
+      "description": "綠燈運轉、黃燈待機閃爍、紅燈與蜂鳴器警報"
+    }
+  ],
+  "scene_id": "case_seal_label_reject_line",
+  "rack_config": {
+    "name": "紙箱封箱貼標與不良剔除線",
+    "cpu": "CPU 1214C DC/DC/DC",
+    "slots": {
+      "2": "SM 1221 DI8"
+    },
+    "io_summary": {
+      "DI": 16,
+      "DQ": 10
+    }
+  },
+  "created_by": "anthropic:claude-sonnet-5-5"
+}

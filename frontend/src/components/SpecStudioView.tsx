@@ -3,6 +3,7 @@ import { RAGDocsTab } from './RAGDocsTab';
 import { ScenarioRunnerTab } from './ScenarioRunnerTab';
 import { MultiPOUWorkspaceTab } from './MultiPOUWorkspaceTab';
 import { ImportBackTab } from './ImportBackTab';
+import { LadderBuilderTab } from './LadderBuilderTab';
 
 interface SpecIO {
   name: string;
@@ -113,7 +114,7 @@ interface SpecStudioViewProps {
   onNotifyScenesChanged: () => void;
 }
 
-type SpecTab = 'io' | 'params' | 'logic' | 'safety' | 'qa' | 'st' | 'artifacts' | 'rag' | 'scenario' | 'workspace' | 'import_back' | 'json';
+type SpecTab = 'io' | 'params' | 'logic' | 'safety' | 'qa' | 'st' | 'artifacts' | 'rag' | 'scenario' | 'workspace' | 'ld_builder' | 'import_back' | 'json';
 
 const EXPORT_FORMATS = [
   { id: 'scl', label: 'Siemens SCL' },
@@ -639,6 +640,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                 ['scenario', '情境與覆蓋率'],
                 ['rag', 'SOP 文件 RAG'],
                 ['workspace', '多 POU 工作區'],
+                ['ld_builder', 'LD → ST 階梯圖'],
                 ['import_back', '反向驗收 (TIA)'],
                 ['json', '規格 JSON'],
               ] as Array<[SpecTab, string]>
@@ -668,6 +670,14 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                   setStCode(merged);
                   setTab('st');
                   setSuccessMsg('已將多 POU 合併後程式送入 ST 編輯與匯出頁籤');
+                }}
+              />
+            ) : tab === 'ld_builder' ? (
+              <LadderBuilderTab
+                onCompiledST={(code) => {
+                  setStCode(code);
+                  setTab('st');
+                  setSuccessMsg('已將視覺化階梯圖確定性編譯為 ST 並載入編輯器！');
                 }}
               />
             ) : tab === 'import_back' ? (

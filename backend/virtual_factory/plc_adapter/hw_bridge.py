@@ -79,7 +79,10 @@ def parse_plc_st_auto_rack(rack_config: dict[str, Any]) -> ParsedRackInfo:
     _ensure_plc_st_importable()
     import plc_st.rack as rack_mod
 
-    rk = rack_mod.build(rack_config)
+    # Strip UI-only helper metadata (e.g. io_summary from recommend_rack_from_spec)
+    allowed_keys = {"catalog", "name", "note", "cpu", "sb", "slots"}
+    clean_cfg = {k: v for k, v in rack_config.items() if k in allowed_keys}
+    rk = rack_mod.build(clean_cfg)
     modules: list[RackModuleSpec] = []
     for p in rk.places:
         place_val = p.get("place")

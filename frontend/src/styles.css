@@ -4064,3 +4064,105 @@ html, body, #root {
   border-color: #7dd3fc;
   color: #075985;
 }
+
+/* ---- LD -> ST Visual Ladder Builder (v3.5) ---- */
+.ld-build-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ld-build-card {
+  background: #f8fafc;
+  border: 1px solid var(--chrome-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.ld-build-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.ld-build-rail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ld-build-contacts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.ld-edit-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.ld-edit-chip.nc {
+  border-color: #d97706;
+  background: #fffbeb;
+}
+
+.ld-neg-btn {
+  border: none;
+  border-right: 1px solid #e2e8f0;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.ld-edit-chip.nc .ld-neg-btn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ld-tag-inp {
+  width: 98px;
+  border: none;
+  outline: none;
+  padding: 3px 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: transparent;
+}
+
+.ld-del-x {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 0 5px;
+  font-size: 13px;
+}
+
+.ld-del-x:hover {
+  color: var(--danger);
+}
+
+.ld-build-arrow {
+  font-family: var(--mono);
+  color: #64748b;
+  font-weight: 700;
+}
+
+.ld-build-target {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}

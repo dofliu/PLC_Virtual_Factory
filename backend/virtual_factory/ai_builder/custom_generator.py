@@ -737,7 +737,8 @@ def generate_custom_production_line(
 
         spec_prompt_block = spec_to_prompt_block(control_spec)
         if not rack_config:
-            rack_config = recommend_rack_from_spec(control_spec)
+            rec = recommend_rack_from_spec(control_spec)
+            rack_config = {k: v for k, v in rec.items() if k in ("catalog", "name", "note", "cpu", "sb", "slots")}
         emit(
             "stage1a",
             6,

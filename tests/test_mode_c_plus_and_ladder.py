@@ -102,3 +102,59 @@ END_PROGRAM
         rp = client.post("/api/ladder/parse", json={"st_code": st_code})
         assert rp.status_code == 200
         assert rp.json()["rung_count"] == 3
+
+
+def test_ld_to_st_compile_and_roundtrip() -> None:
+    app = create_app(scene_id="conveyor_sorting", auto_start=False)
+    rungs = [
+        {
+            "comment": "self-latching motor starter",
+            "kind": "coil",
+            "coil_type": "OUT",
+            "target": "Q_MotorRun",
+            "contacts": [
+                {"tag": "I_EStopOk", "negated": False},
+                {"tag": "I_StopOk", "negated": False},
+                {"tag": "I_StartPB", "negated": False},
+            ],
+            "or_branches": [
+                [
+                    {"tag": "I_EStopOk", "negated": False},
+                    {"tag": "I_StopOk", "negated": False},
+                    {"tag": "Q_MotorRun", "negated": False},
+                ]
+            ],
+        },
+        {
+            "comment": "fan delay TON",
+            "kind": "fb",
+            "fb_type": "TON",
+            "target": "tmrFan",
+            "preset": "T#2s",
+            "contacts": [{"tag": "Q_MotorRun", "negated": False}],
+        },
+        {
+            "comment": "cooling fan output",
+            "kind": "coil",
+            "coil_type": "OUT",
+            "target": "Q_CoolFan",
+            "contacts": [{"tag": "tmrFan.Q", "negated": False}],
+        },
+    ]
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ladder/compile",
+            json={"program_name": "MotorStarterLD", "rungs": rungs, "profile": "siemens-s7-1200"},
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ok"] is True
+        assert d["error_count"] == 0
+        assert "PROGRAM MotorStarterLD" in d["st_code"]
+        assert "tmrFan(IN := Q_MotorRun, PT := T#2s);" in d["st_code"]
+
+        # Verify roundtrip back into Live Ladder AST parser!
+        rp = client.post("/api/ladder/parse", json={"st_code": d["st_code"]})
+        assert rp.status_code == 200
+        assert rp.json()["ok"] is True
+        assert rp.json()["rung_count"] == 3

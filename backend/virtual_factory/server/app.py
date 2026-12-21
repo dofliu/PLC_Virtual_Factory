@@ -37,7 +37,7 @@ from ..ai_builder.custom_loader import delete_custom_scene_package
 from ..ai_builder.job_manager import BuildJobManager
 from ..ai_builder.llm_client import get_provider_catalog
 from ..ai_builder.scene_refiner import list_scene_versions, rollback_scene_version
-from ..ladder import st_to_ladder
+from ..ladder import compile_ladder_to_st, st_to_ladder
 from ..config import (
     CUSTOM_SCENES_DIR,
     DEFAULT_PLC_HTTP_URL,
@@ -228,6 +228,12 @@ class RollbackSceneRequest(BaseModel):
 class LadderParseRequest(BaseModel):
     st_code: str
     max_rungs: int = Field(default=80, ge=1, le=200)
+
+
+class LadderCompileRequest(BaseModel):
+    program_name: str = "LadderMain"
+    rungs: list[dict[str, Any]]
+    profile: str = "siemens-s7-1200"
 
 
 class RAGAddRequest(BaseModel):
@@ -719,6 +725,17 @@ def create_app(
     @app.post("/api/ladder/parse")
     async def api_parse_ladder(req: LadderParseRequest) -> dict[str, Any]:
         return st_to_ladder(req.st_code, max_rungs=req.max_rungs)
+
+    @app.post("/api/ladder/compile")
+    async def api_compile_ladder(req: LadderCompileRequest) -> dict[str, Any]:
+        try:
+            return compile_ladder_to_st(
+                program_name=req.program_name,
+                rungs=req.rungs,
+                profile=req.profile,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/ai/custom_scene/refine")
     async def start_ai_refine_scene(req: AIRefineSceneRequest) -> dict[str, Any]:
