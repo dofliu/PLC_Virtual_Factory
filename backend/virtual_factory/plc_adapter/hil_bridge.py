@@ -16,6 +16,40 @@ if TYPE_CHECKING:
     from ..wiring.mapper import WiringMap
 
 
+HIL_TELEMETRY_BASE_ADDR = 2000
+
+HIL_TELEMETRY_REGISTERS: list[dict[str, Any]] = [
+    {
+        "hr_addr": HIL_TELEMETRY_BASE_ADDR + 0,
+        "modbus_address": 40001 + HIL_TELEMETRY_BASE_ADDR + 0,
+        "name": "state",
+        "data_type": "INT",
+        "description": "FSM 狀態機枚舉值鏡像（供 3D HUD 與數位波形圖同步顯示狀態標籤）",
+    },
+    {
+        "hr_addr": HIL_TELEMETRY_BASE_ADDR + 1,
+        "modbus_address": 40001 + HIL_TELEMETRY_BASE_ADDR + 1,
+        "name": "AlarmCode",
+        "data_type": "INT",
+        "description": "內部警報代碼鏡像（0=正常，>0=對應警報文案）",
+    },
+    {
+        "hr_addr": HIL_TELEMETRY_BASE_ADDR + 2,
+        "modbus_address": 40001 + HIL_TELEMETRY_BASE_ADDR + 2,
+        "name": "CycleCount",
+        "data_type": "INT",
+        "description": "累計循環次數鏡像（低 16 位元）",
+    },
+    {
+        "hr_addr": HIL_TELEMETRY_BASE_ADDR + 3,
+        "modbus_address": 40001 + HIL_TELEMETRY_BASE_ADDR + 3,
+        "name": "GatewayCycles",
+        "data_type": "UINT",
+        "description": "遠端 PLC / Gateway 掃描週期計數器（低 16 位元）",
+    },
+]
+
+
 def build_hil_tag_map(wiring_map: WiringMap, scene_id: str) -> dict[str, Any]:
     """Build deterministic Modbus TCP + OPC UA register map for the active scene."""
     rows: list[dict[str, Any]] = []
@@ -101,8 +135,12 @@ def build_hil_tag_map(wiring_map: WiringMap, scene_id: str) -> dict[str, Any]:
         "count": len(rows),
         "protocol_notes": {
             "opc_ua": "建議 S7-1200 FW 4.4+ 啟用內建 OPC UA Server，依 opcua_node_id 雙向輪詢（100~200ms 適用於 3D 負載抽樣）。",
-            "modbus_tcp": "亦可透過 MB_SERVER / MB_CLIENT 將 3D 虛擬感測器寫入 Discrete/Input Register，讀取 Coil/Holding Register。",
+            "modbus_tcp": (
+                "亦可透過 MB_SERVER / MB_CLIENT 將 3D 虛擬感測器寫入 Coil(1000+)/HR(1000+)，讀取 Coil(0+)/HR(0+)；"
+                "若於 HR 2000..2003 (42001..42004) 鏡像 state/AlarmCode/CycleCount，可同步驅動 3D HUD 狀態與波形圖。"
+            ),
         },
+        "telemetry_registers": HIL_TELEMETRY_REGISTERS,
         "rows": rows,
         "csv": buf.getvalue(),
     }

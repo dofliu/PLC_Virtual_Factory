@@ -136,11 +136,18 @@ export interface HilStatusInfo {
   unit_id: number;
   hil_mode: 'control' | 'monitor';
   rtt_ms: number;
+  rtt_min_ms?: number;
+  rtt_avg_ms?: number;
+  rtt_max_ms?: number;
   tx_packets: number;
   rx_packets: number;
   mismatch_count: number;
   mismatched_tags: string[];
   tag_count: number;
+  telemetry_synced?: boolean;
+  remote_state_raw?: number | null;
+  remote_alarm_code?: number | null;
+  remote_cycle_count?: number | null;
   last_error: string | null;
 }
 

@@ -1,0 +1,20 @@
+{
+  "name": "automated_car_wash_gantry 控制系統建議機架(E15 規劃,待確認)",
+  "cpu": "CPU 1214C DC/DC/DC",
+  "slots": {
+    "2": "SM 1222 DQ16",
+    "3": "SM 1231 AI4"
+  },
+  "io_summary": {
+    "DI": 5,
+    "DQ": 12,
+    "AI": 2,
+    "AQ": 0
+  },
+  "io_with_spare": {
+    "DI": 6,
+    "DQ": 15,
+    "AI": 3,
+    "AQ": 0
+  }
+}

@@ -1,0 +1,355 @@
+{
+  "scene_name": "CELL-AI · 龍門往復式全自動洗車烘乾線",
+  "description": "龍門沿軌道往返四趟，依序執行泡沫預洗、三刷刷洗、清水沖洗與噴蠟、緩速風乾，完成後亮綠燈放行並累計洗車數。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1214C DC/DC/DC"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "插槽 2 · SM 1222 DQ16"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "插槽 3 · SM 1231 AI4"
+    }
+  ],
+  "faults": [
+    {
+      "id": "fault_estop",
+      "label": "急停觸發",
+      "description": "安全繼電器硬體切斷動力，PLC 鎖存 AlarmCode 1",
+      "category": "electrical"
+    },
+    {
+      "id": "fault_pressure_buildup",
+      "label": "建壓逾時",
+      "description": "Pass 1 供水壓力未在時限內達標，AlarmCode 3",
+      "category": "mechanical"
+    },
+    {
+      "id": "fault_low_water_pressure",
+      "label": "運轉中低水壓",
+      "description": "水壓低於 2.5 bar 時立即停泵並暫停動作，持續超時則 AlarmCode 4",
+      "category": "material"
+    },
+    {
+      "id": "fault_gantry_jam",
+      "label": "龍門行程逾時",
+      "description": "龍門卡滯或未在時限內到達極限，AlarmCode 11~14",
+      "category": "mechanical"
+    },
+    {
+      "id": "fault_limit_switch",
+      "label": "極限開關失效",
+      "description": "原點或後端極限無訊號，導致行程逾時 AlarmCode 11~14",
+      "category": "sensor"
+    },
+    {
+      "id": "fault_detergent_low",
+      "label": "洗劑液位低",
+      "description": "液位低於 20% 時黃燈警示，不停機",
+      "category": "material"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "PASS1 (前進·泡沫預洗)",
+    "20": "DWELL1 (後端換向停頓)",
+    "30": "PASS2 (回程·三刷刷洗)",
+    "40": "DWELL2 (原點換向停頓)",
+    "50": "PASS3 (前進·清水沖洗與噴蠟)",
+    "60": "DWELL3 (後端換向停頓)",
+    "70": "PASS4 (緩速回程·強力烘乾)",
+    "80": "RELEASE (綠燈放行)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "停止按鈕中止循環",
+    "3": "水壓建壓逾時",
+    "4": "運轉中水壓過低",
+    "11": "Pass 1 龍門行程逾時",
+    "12": "Pass 2 龍門行程逾時",
+    "13": "Pass 3 龍門行程逾時",
+    "14": "Pass 4 龍門行程逾時"
+  },
+  "hud_metrics": [
+    {
+      "label": "洗車計數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "台",
+      "sub": "四行程完成累計"
+    },
+    {
+      "label": "供水壓力",
+      "key": "PT_WaterPressure",
+      "source": "plc",
+      "unit": "bar",
+      "sub": "下限 2.5 bar"
+    },
+    {
+      "label": "洗劑液位",
+      "key": "LT_Detergent",
+      "source": "plc",
+      "unit": "%",
+      "sub": "低於 20% 警示"
+    },
+    {
+      "label": "警報代碼",
+      "key": "AlarmCode",
+      "source": "plc",
+      "unit": "",
+      "sub": "0 = 正常"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 車輛入場",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "車輛駛離",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "gantry_drive",
+      "label": "龍門行走機構",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.8,
+        0.0
+      ],
+      "highlightRadius": 0.6,
+      "tags": [
+        "Gantry_Fwd",
+        "Gantry_Rev",
+        "Gantry_SlowCmd"
+      ],
+      "internals": [
+        "state",
+        "AlarmCode"
+      ],
+      "timers": [
+        "tonTravel1",
+        "tonTravel2",
+        "tonTravel3",
+        "tonTravel4",
+        "tonDwell1",
+        "tonDwell2",
+        "tonDwell3"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DQ.1",
+        "DQ.2"
+      ],
+      "description": "龍門前進、後退與 Pass 4 緩速控制"
+    },
+    {
+      "id": "limit_home",
+      "label": "原點極限開關",
+      "category": "sensor",
+      "worldAnchor": [
+        -2.2,
+        0.15,
+        1.1
+      ],
+      "highlightRadius": 0.25,
+      "tags": [
+        "LS_Home"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.3"
+      ],
+      "description": "龍門原點到位偵測 (TRUE = 到位)"
+    },
+    {
+      "id": "limit_rear",
+      "label": "後端極限開關",
+      "category": "sensor",
+      "worldAnchor": [
+        2.2,
+        0.15,
+        1.1
+      ],
+      "highlightRadius": 0.25,
+      "tags": [
+        "LS_RearEnd"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.4"
+      ],
+      "description": "龍門後端到位偵測 (TRUE = 到位)"
+    },
+    {
+      "id": "vehicle_photoeye",
+      "label": "車輛定位光電",
+      "category": "sensor",
+      "worldAnchor": [
+        0.0,
+        0.4,
+        1.3
+      ],
+      "highlightRadius": 0.25,
+      "tags": [
+        "PE_VehiclePos"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.2"
+      ],
+      "description": "車輛停妥定位偵測，為啟動條件"
+    },
+    {
+      "id": "high_pressure_pump",
+      "label": "高壓水泵",
+      "category": "actuator",
+      "worldAnchor": [
+        -2.6,
+        0.4,
+        -1.2
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Pump_HighPressure"
+      ],
+      "internals": [
+        "state",
+        "waterOk",
+        "pumpPrimed"
+      ],
+      "timers": [
+        "tonBuild",
+        "tonLow"
+      ],
+      "ledIds": [
+        "DQ.3"
+      ],
+      "description": "Pass 1~3 供應高壓水，低水壓時停泵"
+    },
+    {
+      "id": "spray_valves",
+      "label": "泡沫/清水/噴蠟閥組",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        2.1,
+        0.6
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Valve_Foam",
+        "Valve_Rinse",
+        "Valve_Wax"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.4",
+        "DQ.5",
+        "DQ.6"
+      ],
+      "description": "Pass 1 泡沫噴淋，Pass 3 清水沖洗與噴蠟"
+    },
+    {
+      "id": "wash_brushes",
+      "label": "左右側刷與頂刷",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.2,
+        0.9
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Brush_Left",
+        "Brush_Right",
+        "Brush_Top"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.7",
+        "DQ.8",
+        "DQ.9"
+      ],
+      "description": "Pass 2 旋轉刷洗車身兩側與車頂"
+    },
+    {
+      "id": "dryer_fan",
+      "label": "強力烘乾風機",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        2.3,
+        -0.4
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Fan_Dryer"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonTravel4"
+      ],
+      "ledIds": [
+        "DQ.10"
+      ],
+      "description": "Pass 4 緩速回程吹乾"
+    }
+  ],
+  "scene_id": "automated_car_wash_gantry",
+  "rack_config": {
+    "name": "automated_car_wash_gantry 控制系統建議機架(E15 規劃,待確認)",
+    "cpu": "CPU 1214C DC/DC/DC",
+    "slots": {
+      "2": "SM 1222 DQ16",
+      "3": "SM 1231 AI4"
+    },
+    "io_summary": {
+      "DI": 5,
+      "DQ": 12,
+      "AI": 2,
+      "AQ": 0
+    },
+    "io_with_spare": {
+      "DI": 6,
+      "DQ": 15,
+      "AI": 3,
+      "AQ": 0
+    }
+  },
+  "created_by": "anthropic:claude-sonnet-5-6"
+}

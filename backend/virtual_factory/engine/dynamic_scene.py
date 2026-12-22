@@ -308,39 +308,55 @@ class DynamicCustomScene(BaseScene):
         )
 
     def describe_plc_telemetry(self, snapshot: dict[str, Any]) -> tuple[str, int, str]:
-        if "state" in snapshot:
-            raw_state = snapshot.get("state", 0)
+        lower = {str(k).lower(): v for k, v in snapshot.items()}
+        state_val: Any = None
+        for key in ("state", "step_no", "step", "fsm_state", "seq_step"):
+            if key in lower:
+                state_val = lower[key]
+                break
+
+        raw_alarm = lower.get("alarmcode", lower.get("alarm_code", 0))
+        try:
+            alarm_int = int(raw_alarm or 0)
+        except (TypeError, ValueError):
+            alarm_int = 0
+
+        if state_val is not None:
             try:
-                state_int = int(raw_state or 0)
+                state_int = int(state_val or 0)
             except (TypeError, ValueError):
                 state_int = 0
-            raw_alarm = snapshot.get("AlarmCode", snapshot.get("alarmCode", 0))
-            try:
-                alarm_int = int(raw_alarm or 0)
-            except (TypeError, ValueError):
-                alarm_int = 0
             state_lbl = self._state_labels.get(state_int, f"STATE_{state_int}")
             alarm_txt = self._alarm_texts.get(alarm_int, f"警報 #{alarm_int}" if alarm_int else "正常")
             return state_lbl, alarm_int, alarm_txt
 
-        # Fallback for PLC_ST_Auto programs using boolean flags (e.g. run / heat_req / Q_AlarmLamp / trip)
+        # Fallback for PLC_ST_Auto programs using boolean flags or custom output names
         alarm_flag = bool(
             snapshot.get("Q_AlarmLamp")
             or snapshot.get("Q_TowerRed")
             or snapshot.get("trip")
             or snapshot.get("ai_fault")
             or snapshot.get("alarmActive")
+            or alarm_int != 0
         )
         if alarm_flag:
             if snapshot.get("ai_fault"):
-                return "ALARM (類比故障)", 2, "類比模組上溢/下溢/斷線"
+                return "ALARM (類比故障)", max(1, alarm_int), "類比模組上溢/下溢/斷線"
             if snapshot.get("trip"):
-                return "ALARM (保護跳脫)", 1, "保護跳脫 / 過溫警報"
-            return "ALARM (異常警報)", 1, "設備異常警報"
+                return "ALARM (保護跳脫)", max(1, alarm_int), "保護跳脫 / 過溫警報"
+            return "ALARM (異常警報)", max(1, alarm_int), "設備異常警報"
         if snapshot.get("Q_Heater") or snapshot.get("heat_req"):
             return "HEATING (運轉加熱中)", 0, "正常"
         if snapshot.get("run") or snapshot.get("Q_Agitator") or snapshot.get("Q_TowerGreen"):
             return "RUNNING (自動運轉中)", 0, "正常"
+        for k, v in snapshot.items():
+            kl = str(k).lower()
+            if not (kl.startswith("q_") or kl in self._plant_cmds):
+                continue
+            if any(tok in kl for tok in ("red", "yellow", "buzzer", "alarm", "fault")):
+                continue
+            if isinstance(v, bool) and v:
+                return "RUNNING (自動運轉中)", 0, "正常"
         return "IDLE (待機)", 0, "正常"
 
     # ---- Subclass hooks (implemented by generated physics.py) ----

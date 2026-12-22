@@ -10,17 +10,66 @@ Core principle (aligned with PLC_ST_Auto U21 / U22):
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from typing import Any
 
 from ..ai_builder.llm_client import LLMError, call_llm
 from .spec_service import (
+    _ensure_plc_st_importable,
+    apply_spec_header,
     check_st_against_spec,
     recommend_rack_from_spec,
     spec_to_prompt_block,
     validate_spec,
 )
+
+
+class _SpecDraftLLMBridge:
+    """Adapter exposing `.name`, `.model`, `.complete(system, user)` for `plc_st.spec_draft`."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        max_tokens: int = 8192,
+        temperature: float = 0.15,
+    ) -> None:
+        self.name = provider
+        self.model = model or ""
+        self._api_key = api_key
+        self._base_url = base_url
+        self._max_tokens = max_tokens
+        self._temperature = temperature
+        self.elapsed_s = 0.0
+
+    def complete(self, system: str, user: str) -> str:
+        if self.name == "mock":
+            _ensure_plc_st_importable()
+            import plc_st.spec_draft as sd
+
+            self.model = "mock-e15"
+            self.elapsed_s = 0.01
+            return "```json\n" + json.dumps(sd.mock_draft_reply(), ensure_ascii=False, indent=2) + "\n```"
+
+        resp = call_llm(
+            provider=self.name,
+            model=self.model or None,
+            system_prompt=system,
+            user_prompt=user,
+            api_key=self._api_key,
+            base_url=self._base_url,
+            max_tokens=self._max_tokens,
+            temperature=self._temperature,
+        )
+        self.name = resp.provider
+        self.model = resp.model
+        self.elapsed_s += resp.elapsed_s
+        return resp.text
 
 
 _DRAFT_SPEC_SYSTEM = """你是資深工業自動化系統架構師，負責將「客戶建廠/產線需求」轉換為結構化的控制規格草稿（`spec_version: 1` JSON）。
@@ -103,7 +152,7 @@ _ST_FROM_SPEC_SYSTEM = """你是資深 Siemens S7-1200 / IEC 61131-3 ST 工程�
 
 強制規則：
 1. 只輸出一個 ```st ... ``` 程式碼區塊，必須包含 `PROGRAM <UnitName> ... END_PROGRAM`。
-2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單。
+2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單：`direction=IN`（包含 `%IW` 類比輸入）一律宣告於 `VAR_INPUT`，`direction=OUT` 一律宣告於 `VAR_OUTPUT`，不可降格為區域 `VAR`。
 3. **所有 setpoints / timeouts** 必須宣告為 `VAR CONSTANT` 並使用規格確切數值（若標為 TBD，使用保守安全預設值並於註解註記 `(* TBD *)`）。
 4. **接點極性絕對不可寫反**：NC 接點（如 `I_EStopOk`, `I_StopOk`, `overflow_ok`）為 `FALSE` 時代表觸發/斷線/停機；運轉自保持條件寫 `AND I_EStopOk`，停止分支寫 `IF NOT I_EStopOk THEN ...`。
 5. 每個獨立延時步驟必須使用獨立的 `TON` 實例，且**所有 `TON` / `CTU` / `R_TRIG` 呼叫必須放在 `IF`/`CASE` 分支之外**（確保每掃描週期都被執行，避免 `safety:` 警告）。
@@ -165,25 +214,30 @@ def draft_spec_from_requirement(
     api_key: str | None = None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
-    """E15: Draft a structured control specification JSON + S7-1200 rack suggestion from customer text."""
+    """E15: Draft a structured control specification JSON + S7-1200 rack suggestion via `plc_st.spec_draft`.
+
+    Enforces deterministic verbatim-quote verification (`sanitize`), automatic TBD question
+    generation (`auto_questions`), and 20%-spare S7-1200 rack/address planning (`plan_rack`).
+    """
     req_clean = (requirement or "").strip()
     if not req_clean:
         raise LLMError("請先輸入客戶需求或產線/廠區描述。")
-    resp = call_llm(
+
+    _ensure_plc_st_importable()
+    import plc_st.spec_draft as sd
+
+    adapter = _SpecDraftLLMBridge(
         provider=provider,
         model=model,
-        system_prompt=_DRAFT_SPEC_SYSTEM,
-        user_prompt=f"請將以下客戶需求拆解並建立 `spec_version: 1` 控制規格草稿（未指定的數值一律標 null + tbd 並列入 open_questions）：\n\n{req_clean}",
         api_key=api_key,
         base_url=base_url,
-        max_tokens=8192,
-        temperature=0.15,
     )
-    parsed = _enforce_tbd_sources(_extract_json(resp.text))
-    result = validate_spec(parsed)
-    result["provider"] = resp.provider
-    result["model"] = resp.model
-    result["elapsed_s"] = resp.elapsed_s
+    spec, reverted = sd.draft(adapter, req_clean)
+    result = validate_spec(spec)
+    result["reverted"] = reverted
+    result["provider"] = adapter.name
+    result["model"] = adapter.model
+    result["elapsed_s"] = round(adapter.elapsed_s, 2)
     return result
 
 
@@ -196,39 +250,49 @@ def refine_spec_with_answers(
     model: str | None = None,
     api_key: str | None = None,
     base_url: str | None = None,
+    use_llm: bool = True,
 ) -> dict[str, Any]:
-    """E15: Apply human Q&A answers and/or incremental spec revision instructions."""
-    import copy
+    """E15: Apply human Q&A answers deterministically and optionally re-organize with LLM."""
+    _ensure_plc_st_importable()
+    import plc_st.spec_draft as sd
 
     working = copy.deepcopy(spec)
-    ans_map = {str(k).strip(): str(v).strip() for k, v in (answers or {}).items() if str(v).strip()}
-    if ans_map:
-        for u in working.get("units") or []:
-            for q in u.get("open_questions") or []:
-                qid = str(q.get("id") or "")
-                if qid in ans_map:
-                    q["answer"] = ans_map[qid]
+    valid_ids = {
+        str(q.get("id") or "")
+        for u in (working.get("units") or [])
+        for q in (u.get("open_questions") or [])
+        if q.get("id")
+    }
+    ans_map = {
+        str(k).strip(): str(v).strip()
+        for k, v in (answers or {}).items()
+        if str(v).strip() and str(k).strip() in valid_ids
+    }
+    inst_clean = (instruction or "").strip()
 
-    user_prompt = (
-        f"=== 現有控制規格 JSON ===\n{json.dumps(working, ensure_ascii=False, indent=2)}\n\n"
-        f"=== 使用者回答 ===\n{json.dumps(ans_map, ensure_ascii=False, indent=2)}\n\n"
-        f"=== 額外修改指示（加站 / 加點位 / 調整邏輯 / 安全責任）===\n{instruction.strip() or '（請根據使用者回答更新對應的設定值、逾時與來源為 user）'}\n"
-    )
-    resp = call_llm(
-        provider=provider,
-        model=model,
-        system_prompt=_REFINE_SPEC_SYSTEM,
-        user_prompt=user_prompt,
-        api_key=api_key,
-        base_url=base_url,
-        max_tokens=8192,
-        temperature=0.15,
-    )
-    parsed = _enforce_tbd_sources(_extract_json(resp.text))
-    result = validate_spec(parsed)
-    result["provider"] = resp.provider
-    result["model"] = resp.model
-    result["elapsed_s"] = resp.elapsed_s
+    # If user gave incremental instruction (e.g. add station/sensor/change logic), append to
+    # requirement context temporarily so upstream _Guard accepts verbatim quotes from it.
+    if inst_clean:
+        base_req = str(working.get("requirement") or "").strip()
+        if inst_clean not in base_req:
+            working["requirement"] = f"{base_req}\n[修訂指示] {inst_clean}".strip()
+
+    adapter = None
+    if use_llm and (inst_clean or provider != "mock"):
+        adapter = _SpecDraftLLMBridge(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+
+    refined_spec, reverted, applied = sd.refine(working, ans_map, provider=adapter)
+    result = validate_spec(refined_spec)
+    result["reverted"] = reverted
+    result["applied"] = applied
+    result["provider"] = adapter.name if adapter else "deterministic"
+    result["model"] = adapter.model if adapter else "apply_answers"
+    result["elapsed_s"] = round(adapter.elapsed_s, 2) if adapter else 0.01
     return result
 
 
@@ -281,6 +345,8 @@ def generate_st_from_spec(
         last_code = _extract_st(resp.text)
         last_check = check_st_against_spec(spec, last_code, unit_name=unit_name, profile=profile)
         if last_check["ok"]:
+            last_code = apply_spec_header(last_code, spec, unit_name)
+            last_check = check_st_against_spec(spec, last_code, unit_name=unit_name, profile=profile)
             break
 
     return {

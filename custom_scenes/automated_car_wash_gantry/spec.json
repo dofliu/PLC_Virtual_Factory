@@ -1,0 +1,717 @@
+{
+  "spec_version": 1,
+  "project": "automated_car_wash_gantry",
+  "requirement": "龍門往復式全自動汽車清洗烘乾工作站（automated_car_wash_gantry）：車輛停入定位光電區後按下啟動按鈕（NO 接點），龍門沿軌道前進（Pass 1）開啟高壓水泵與藍色泡沫噴淋預洗；到達後端極限後反轉回程（Pass 2）啟動左右側刷與頂刷旋轉刷洗並保持高壓水泵沖洗；回到原點後再次前進（Pass 3）清水沖洗與噴蠟；到達後端後開啟強力烘乾風機緩速回程吹乾（Pass 4）並回到原點亮綠燈放行與完成洗車計數。含 NC 急停按鈕（safety_relay 硬體切斷）、水壓感測器（0-10 bar，最低允許水壓 2.5 bar）、洗劑液位傳送器（0-100%）。為配合 12 秒虛擬試車演示，單趟龍門移動請設計於 1.5 秒內完成。",
+  "units": [
+    {
+      "name": "CarWashGantry",
+      "description": "龍門往復式全自動清洗烘乾工作站（單機自動模式）：車輛定位後依四個行程（預洗、刷洗、沖洗噴蠟、烘乾）自動執行，完成後放行並計數",
+      "functions": [
+        "僅提供單機自動模式",
+        "車輛位於定位光電區時，按下啟動按鈕開始洗車循環",
+        "Pass 1：龍門前進，開啟高壓水泵與藍色泡沫噴淋預洗，至後端極限",
+        "Pass 2：龍門反轉回程，左右側刷與頂刷旋轉刷洗，高壓水泵持續沖洗，至原點",
+        "Pass 3：龍門再次前進，清水沖洗與噴蠟，至後端極限",
+        "Pass 4：開啟烘乾風機，龍門緩速回程吹乾，至原點",
+        "龍門每次換向前停頓 DIRECTION_CHANGE_DWELL",
+        "回到原點後亮綠燈放行並保持 GREEN_LAMP_TIME，洗車完成次數加一",
+        "水壓監視（0-10 bar，最低允許 2.5 bar，回差 0.3 bar，含建壓時間與低水壓延遲判定）",
+        "洗劑液位監視（0-100%，低液位門檻 20%，回差 5%）",
+        "龍門行程時間監視（單趟設計 TBD 秒內完成，逾時值 1.5 秒）",
+        "急停狀態監視（動力切斷由安全繼電器硬體執行）"
+      ],
+      "io": [
+        {
+          "name": "PB_Start",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "啟動按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "按鈕按下",
+          "address": "%I0.0"
+        },
+        {
+          "name": "EStop_OK",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "急停回路狀態回授",
+          "contact": "NC",
+          "source": "doc",
+          "active": "急停未動作（回路導通）",
+          "address": "%I0.1"
+        },
+        {
+          "name": "PE_VehiclePos",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "車輛定位光電",
+          "contact": "NO",
+          "source": "user",
+          "active": "感測器觸發/按下，斷線讀到 FALSE，安全等級 none",
+          "fail_state": "FALSE",
+          "address": "%I0.2",
+          "safety": "none"
+        },
+        {
+          "name": "LS_Home",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "龍門原點極限（TRUE 表示到位；接點型式待確認）",
+          "active": "龍門在原點（到位）",
+          "source": "user",
+          "address": "%I0.3"
+        },
+        {
+          "name": "LS_RearEnd",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "龍門後端極限（TRUE 表示到位；接點型式待確認）",
+          "active": "龍門在後端（到位）",
+          "source": "user",
+          "address": "%I0.4"
+        },
+        {
+          "name": "PT_WaterPressure",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "水壓感測器，量程 0-10 bar",
+          "address": "%IW112"
+        },
+        {
+          "name": "LT_Detergent",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "洗劑液位傳送器，量程 0-100%",
+          "address": "%IW114"
+        },
+        {
+          "name": "Gantry_Fwd",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "龍門前進",
+          "address": "%Q0.0"
+        },
+        {
+          "name": "Gantry_Rev",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "龍門後退（回程）",
+          "address": "%Q0.1"
+        },
+        {
+          "name": "Gantry_SlowCmd",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "龍門緩速選擇（Pass 4）",
+          "address": "%Q0.2"
+        },
+        {
+          "name": "Pump_HighPressure",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "高壓水泵",
+          "address": "%Q0.3"
+        },
+        {
+          "name": "Valve_Foam",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "藍色泡沫噴淋",
+          "address": "%Q0.4"
+        },
+        {
+          "name": "Valve_Rinse",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "清水沖洗",
+          "address": "%Q0.5"
+        },
+        {
+          "name": "Valve_Wax",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "噴蠟",
+          "address": "%Q0.6"
+        },
+        {
+          "name": "Brush_Left",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "左側刷旋轉",
+          "address": "%Q0.7"
+        },
+        {
+          "name": "Brush_Right",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "右側刷旋轉",
+          "address": "%Q1.0"
+        },
+        {
+          "name": "Brush_Top",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "頂刷旋轉",
+          "address": "%Q1.1"
+        },
+        {
+          "name": "Fan_Dryer",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "強力烘乾風機",
+          "address": "%Q8.0"
+        },
+        {
+          "name": "Lamp_Green",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "完成放行綠燈",
+          "address": "%Q8.1"
+        }
+      ],
+      "setpoints": [
+        {
+          "name": "MIN_WATER_PRESSURE",
+          "value": 2.5,
+          "source": "user",
+          "unit": "bar",
+          "comment": "最低允許水壓",
+          "hysteresis": 0.3
+        },
+        {
+          "name": "MIN_DETERGENT_LEVEL",
+          "value": 20,
+          "source": "user",
+          "unit": "%",
+          "comment": "洗劑低液位門檻（動作方式待確認）",
+          "hysteresis": 5
+        }
+      ],
+      "timeouts": [
+        {
+          "name": "PASS_TRAVEL_MAX_TIME",
+          "seconds": 1.5,
+          "source": "user",
+          "comment": "單趟龍門移動時間上限"
+        },
+        {
+          "name": "PASS_TRAVEL_DESIGN_TIME",
+          "seconds": "TBD",
+          "source": "tbd",
+          "comment": "單趟龍門移動設計時間（虛擬試車行程模擬用，非故障判定值）"
+        },
+        {
+          "name": "PRESSURE_BUILDUP_TIME",
+          "seconds": 1.5,
+          "source": "user",
+          "comment": "水泵啟動後建立水壓的允許時間"
+        },
+        {
+          "name": "LOW_PRESSURE_DELAY",
+          "seconds": 1.5,
+          "source": "user",
+          "comment": "運轉中低水壓持續多久判定故障"
+        },
+        {
+          "name": "DIRECTION_CHANGE_DWELL",
+          "seconds": 1.5,
+          "source": "user",
+          "comment": "龍門換向前的停頓時間"
+        },
+        {
+          "name": "GREEN_LAMP_TIME",
+          "seconds": 1.5,
+          "source": "user",
+          "comment": "放行綠燈保持時間"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "啟動洗車循環",
+          "steps": [
+            "確認急停回路正常、龍門在原點、無故障",
+            "確認車輛位於定位光電區",
+            "偵測啟動按鈕按下（上升緣），熄滅綠燈，進入 Pass 1"
+          ]
+        },
+        {
+          "name": "自動洗車四行程",
+          "steps": [
+            "Pass 1：啟動高壓水泵與泡沫噴淋，龍門前進（水泵啟動時的建壓處理與水壓互鎖的配合待確認）",
+            "到達後端極限：停止龍門前進與泡沫噴淋",
+            "停頓 DIRECTION_CHANGE_DWELL",
+            "Pass 2：啟動左側刷、右側刷、頂刷，高壓水泵持續運轉，龍門後退",
+            "到達原點：停止龍門與三支刷子",
+            "停頓 DIRECTION_CHANGE_DWELL",
+            "Pass 3：啟動清水沖洗與噴蠟，龍門前進",
+            "到達後端極限：停止龍門、清水沖洗、噴蠟與高壓水泵",
+            "停頓 DIRECTION_CHANGE_DWELL",
+            "Pass 4：啟動烘乾風機，龍門以緩速後退",
+            "到達原點：停止龍門與烘乾風機",
+            "點亮綠燈放行，洗車完成次數加一",
+            "綠燈保持 GREEN_LAMP_TIME 後熄滅"
+          ]
+        },
+        {
+          "name": "異常停止",
+          "steps": [
+            "急停動作、水壓異常或行程逾時（超過 PASS_TRAVEL_MAX_TIME）：停止龍門、水泵、噴淋、刷子與風機",
+            "鎖存故障並禁止自動重新啟動",
+            "故障排除後的復歸與續行方式待客戶確認"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "龍門前進與後退不可同時輸出",
+          "expr": "NOT (Gantry_Fwd AND Gantry_Rev)",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "到達後端極限禁止繼續前進",
+          "expr": "NOT (Gantry_Fwd AND LS_RearEnd)",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "到達原點禁止繼續後退",
+          "expr": "NOT (Gantry_Rev AND LS_Home)",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "水壓低於最低允許值時禁止高壓水泵運轉（感測器位置待確認）",
+          "expr": "NOT (Pump_HighPressure AND (PT_WaterPressure < MIN_WATER_PRESSURE))",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "急停動作時所有運動與噴淋輸出必須關閉",
+          "expr": "EStop_OK OR NOT (Gantry_Fwd OR Gantry_Rev OR Pump_HighPressure OR Valve_Foam OR Valve_Rinse OR Valve_Wax OR Brush_Left OR Brush_Right OR Brush_Top OR Fan_Dryer)",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "烘乾時禁止任何噴淋",
+          "expr": "NOT (Fan_Dryer AND (Pump_HighPressure OR Valve_Foam OR Valve_Rinse OR Valve_Wax))",
+          "source": "user",
+          "quote": "確認"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "急停",
+          "description": "緊急情況下由安全繼電器硬體切斷危險動作；PLC 僅監視回授並停止輸出作為後備",
+          "responsibility": "safety_relay",
+          "io": [
+            "EStop_OK"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "水壓感測器裝在高壓水泵的入口（供水側）還是出口？若在出口，泵啟動前壓力必然偏低，需要建壓時間內的旁路，目前的水壓互鎖式也必須修改。",
+          "id": "Q1",
+          "answer": "確認"
+        },
+        {
+          "question": "水壓過低、水壓訊號斷線或超量程時，應立即停機、暫停後可續行，還是跑完當前行程後停止？",
+          "id": "Q2",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "洗劑液位過低時，是禁止新循環啟動、僅警報，還是循環中途停機？噴蠟是否有獨立液位需要監視？",
+          "id": "Q3",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "清洗中車輛離開定位光電區（移動或光電被水霧、泡沫干擾）時應如何處理？",
+          "id": "Q4",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "除急停外，是否需要人員闖入偵測、刷子碰撞或過載保護、龍門防撞、超行程硬體極限？各由誰負責（安全繼電器、安全 PLC 或 PLC 後備）？",
+          "id": "Q5",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "龍門、刷子、水泵、風機的馬達是否有過載或變頻器故障回授需要接入 PLC？目前需求未列出。",
+          "id": "Q6",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "龍門由變頻器還是接觸器驅動？Pass 4 的緩速是以數位多段速選擇，還是類比速度給定？緩速回程是否也必須在 1.5 秒內完成？",
+          "id": "Q7",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "1.5 秒僅供虛擬試車演示，還是實機也適用？超過此時間是否直接判定行程故障？實機的行程逾時值是多少？",
+          "id": "Q8",
+          "answer": "1.5 秒"
+        },
+        {
+          "question": "整個四行程演示需在 12 秒內完成，換向停頓與建壓時間是否計入？虛擬試車時，極限開關、水壓與液位訊號由誰模擬？",
+          "id": "Q9",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "Pass 3 清水沖洗是否使用同一台高壓水泵（本草案暫定泵持續運轉並另開清水閥），或使用獨立的清水泵或閥？",
+          "id": "Q10",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "急停、故障或斷電復電後，龍門停在中途時如何復歸？是否需要手動寸動、回原點按鈕、故障復歸按鈕與手動／自動模式？",
+          "id": "Q11",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "是否需要紅燈、故障指示燈、蜂鳴器或 HMI 警報？綠燈在何時熄滅（車輛離開、下次啟動或定時）？",
+          "id": "Q12",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "下一次循環是否必須先偵測到前一台車已離開定位區才允許啟動？",
+          "id": "Q13",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "question": "洗車完成計數是否需要斷電保持、手動歸零或班次統計？中途中止的循環是否計數？",
+          "id": "Q14",
+          "answer": "單機自動模式即可，單趟龍門移動於 1.2s 內完成並計數"
+        },
+        {
+          "id": "Q15",
+          "question": "設定值 MIN_WATER_PRESSURE(最低允許水壓)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "MIN_WATER_PRESSURE"
+          },
+          "answer": "2.5 bar 回差: 0.3"
+        },
+        {
+          "id": "Q16",
+          "question": "設定值 MIN_DETERGENT_LEVEL(洗劑低液位門檻（禁止啟動或警報）)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "MIN_DETERGENT_LEVEL"
+          },
+          "answer": "20 % 回差: 5"
+        },
+        {
+          "id": "Q17",
+          "question": "逾時 PRESSURE_BUILDUP_TIME(水泵啟動後建立水壓的允許時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "PRESSURE_BUILDUP_TIME"
+          },
+          "answer": "1.5 秒"
+        },
+        {
+          "id": "Q18",
+          "question": "逾時 LOW_PRESSURE_DELAY(運轉中低水壓持續多久判定故障)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "LOW_PRESSURE_DELAY"
+          },
+          "answer": "1.5 秒"
+        },
+        {
+          "id": "Q19",
+          "question": "逾時 DIRECTION_CHANGE_DWELL(龍門換向前的停頓時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "DIRECTION_CHANGE_DWELL"
+          },
+          "answer": "1.5 秒"
+        },
+        {
+          "id": "Q20",
+          "question": "逾時 GREEN_LAMP_TIME(放行綠燈保持時間（若以時間熄滅）)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "GREEN_LAMP_TIME"
+          },
+          "answer": "1.5 秒"
+        },
+        {
+          "id": "Q21",
+          "question": "輸入 PE_VehiclePos(車輛定位光電)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "PE_VehiclePos"
+          },
+          "answer": "NO 接點，TRUE = 感測器觸發/按下，斷線讀到 FALSE，安全等級 none"
+        },
+        {
+          "id": "Q22",
+          "question": "輸入 LS_Home(龍門原點極限（互鎖式暫以 TRUE 表示到位，待確認）)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "LS_Home"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q23",
+          "question": "輸入 LS_RearEnd(龍門後端極限（互鎖式暫以 TRUE 表示到位，待確認）)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "LS_RearEnd"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q24",
+          "question": "互鎖「龍門前進與後退不可同時輸出」:NOT (Gantry_Fwd AND Gantry_Rev) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "龍門前進與後退不可同時輸出"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q25",
+          "question": "互鎖「到達後端極限禁止繼續前進」:NOT (Gantry_Fwd AND LS_RearEnd) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "到達後端極限禁止繼續前進"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q26",
+          "question": "互鎖「到達原點禁止繼續後退」:NOT (Gantry_Rev AND LS_Home) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "到達原點禁止繼續後退"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q27",
+          "question": "互鎖「水壓低於最低允許值時禁止高壓水泵運轉（感測器位置待確認）」:NOT (Pump_HighPressure AND (PT_WaterPressure < MIN_WATER_PRESSURE)) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "水壓低於最低允許值時禁止高壓水泵運轉（感測器位置待確認）"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q28",
+          "question": "互鎖「急停動作時所有運動與噴淋輸出必須關閉」:EStop_OK OR NOT (Gantry_Fwd OR Gantry_Rev OR Pump_HighPressure OR Valve_Foam OR Valve_Rinse OR Valve_Wax OR Brush_Left OR Brush_Right OR Brush_Top OR Fan_Dryer) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "急停動作時所有運動與噴淋輸出必須關閉"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q29",
+          "question": "互鎖「烘乾時禁止任何噴淋」:NOT (Fan_Dryer AND (Pump_HighPressure OR Valve_Foam OR Valve_Rinse OR Valve_Wax)) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "烘乾時禁止任何噴淋"
+          },
+          "answer": "確認"
+        },
+        {
+          "question": "（接續 Q1，原回答「確認」未指明位置）水壓感測器在高壓水泵入口還是出口？已確認的水壓互鎖要求每週期成立，若感測器在出口，水泵將無法啟動，也與 1.5 秒建壓時間及 1.5 秒低水壓延遲矛盾。是否同意改為：建壓時間內旁路，之後低水壓持續 LOW_PRESSURE_DELAY 才停泵？若在入口，低水壓時是立即停泵還是延遲停泵？",
+          "id": "Q30"
+        },
+        {
+          "question": "（接續 Q2）水壓故障發生後，是整機立即停止、暫停後可續行，還是跑完當前行程後停止？水壓訊號斷線或超量程如何判定與處理？",
+          "id": "Q31"
+        },
+        {
+          "question": "（接續 Q3）洗劑液位低於 20% 時，是禁止新循環啟動、僅警報，還是中途停機？噴蠟是否需要獨立液位監視？",
+          "id": "Q32"
+        },
+        {
+          "question": "（接續 Q4、Q13）清洗中定位光電變為 FALSE 時應停機、暫停還是忽略？下一次循環前是否必須先偵測到前車離開？",
+          "id": "Q33"
+        },
+        {
+          "question": "（接續 Q5、Q6）除急停外是否需要闖入偵測、碰撞／過載保護、超行程硬體極限，以及馬達或變頻器故障回授？若需要，各由誰負責？若確定不需要，請明確回覆。",
+          "id": "Q34"
+        },
+        {
+          "question": "（接續 Q11）僅有單機自動模式時，急停、故障或復電後龍門停在中途要如何復歸？是否需要故障復歸按鈕，以及復歸後自動回原點？",
+          "id": "Q35"
+        },
+        {
+          "question": "（接續 Q8）本草案以 1.2 秒作為單趟設計時間、1.5 秒作為行程逾時值，是否正確？超過 1.5 秒是否判定故障？這兩個值是否僅適用於虛擬試車？實機值是多少？",
+          "id": "Q36"
+        },
+        {
+          "question": "（接續 Q9）以單趟 1.2 秒及三次換向停頓 1.5 秒計算，四行程為 9.3 秒；若另加建壓 1.5 秒為 10.8 秒，再加綠燈 1.5 秒為 12.3 秒。12 秒演示是否包含綠燈時間？虛擬試車的極限開關、水壓與液位訊號由誰模擬？",
+          "id": "Q37"
+        },
+        {
+          "question": "（接續 Q14）「單趟龍門移動…完成並計數」是指每完成一趟行程就計數，還是整個四行程完成後洗車次數加一（本草案暫定後者）？計數是否需斷電保持或手動歸零？",
+          "id": "Q38"
+        },
+        {
+          "question": "（接續 Q22、Q23）LS_Home 與 LS_RearEnd 的接點型式是 NO 還是 NC？斷線時讀到 TRUE 或 FALSE？安全等級為 none、backup 或 hardwired？",
+          "id": "Q39"
+        },
+        {
+          "question": "（接續 Q7、Q10）龍門以變頻器或接觸器驅動？緩速以數位或類比方式給定？Pass 3 清水沖洗是否沿用同一台高壓水泵？",
+          "id": "Q40"
+        },
+        {
+          "question": "（接續 Q12）除綠燈外，是否需要紅燈、故障指示燈、蜂鳴器或 HMI 警報？",
+          "id": "Q41"
+        },
+        {
+          "id": "Q42",
+          "question": "逾時 PASS_TRAVEL_DESIGN_TIME(單趟龍門移動設計時間（虛擬試車行程模擬用，非故障判定值）)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "PASS_TRAVEL_DESIGN_TIME"
+          }
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "scope": "控制系統(製程設計、設備選型與計算、預算、工期、法規許可不在範圍內)",
+    "external_inputs": [
+      "高壓水系統的製程設計：水泵選型、水壓感測器安裝位置、建壓特性",
+      "龍門、側刷、頂刷、水泵與風機的馬達及驅動方式（含緩速方式）",
+      "安全風險評估與急停安全繼電器迴路設計",
+      "洗劑與蠟的供液系統設計"
+    ],
+    "io_estimate": {
+      "DI": 5,
+      "DQ": 12,
+      "AI": 2,
+      "AQ": 0
+    },
+    "spare_percent": 20,
+    "io_with_spare": {
+      "DI": 6,
+      "DQ": 15,
+      "AI": 3,
+      "AQ": 0
+    },
+    "rack": {
+      "name": "automated_car_wash_gantry 控制系統建議機架(E15 規劃,待確認)",
+      "catalog": "s7_1200",
+      "cpu": "CPU 1214C DC/DC/DC",
+      "slots": {
+        "2": {
+          "model": "SM 1222 DQ16"
+        },
+        "3": {
+          "model": "SM 1231 AI4",
+          "analog": {
+            "AI.0": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.1": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.2": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.3": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            }
+          }
+        }
+      }
+    },
+    "rack_totals": {
+      "DI": 14,
+      "DQ": 26,
+      "AI": 6,
+      "AQ": 0
+    },
+    "rack_notes": []
+  },
+  "draft": {
+    "provider": "anthropic",
+    "model": "claude-sonnet-5-6",
+    "round": 2,
+    "reverted": [
+      {
+        "unit": "CarWashGantry",
+        "item": "functions",
+        "field": "text",
+        "llm_value": "1.2",
+        "reason": "文字中的數字在需求原文與回答中都找不到"
+      },
+      {
+        "unit": "CarWashGantry",
+        "item": "io PB_Start",
+        "field": "極性",
+        "llm_value": "fail_state=FALSE",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "CarWashGantry",
+        "item": "io EStop_OK",
+        "field": "極性",
+        "llm_value": "fail_state=FALSE, safety=hardwired",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "CarWashGantry",
+        "item": "timeout PASS_TRAVEL_DESIGN_TIME",
+        "field": "seconds",
+        "llm_value": 1.2,
+        "reason": "數值沒有引用需求原文或回答(quote),或引文中沒有這個數值,改回 TBD"
+      }
+    ],
+    "applied": [
+      "Q15: MIN_WATER_PRESSURE = 2.5",
+      "Q15: MIN_WATER_PRESSURE 回差 = 0.3",
+      "Q16: MIN_DETERGENT_LEVEL = 20",
+      "Q16: MIN_DETERGENT_LEVEL 回差 = 5",
+      "Q17: PRESSURE_BUILDUP_TIME = 1.5 s",
+      "Q18: LOW_PRESSURE_DELAY = 1.5 s",
+      "Q19: DIRECTION_CHANGE_DWELL = 1.5 s",
+      "Q20: GREEN_LAMP_TIME = 1.5 s",
+      "Q21: PE_VehiclePos contact = NO",
+      "Q21: PE_VehiclePos active = 感測器觸發/按下，斷線讀到 FALSE，安全等級 none",
+      "Q21: PE_VehiclePos fail_state = FALSE",
+      "Q21: PE_VehiclePos safety = none",
+      "Q24: 互鎖 龍門前進與後退不可同時輸出 已確認",
+      "Q25: 互鎖 到達後端極限禁止繼續前進 已確認",
+      "Q26: 互鎖 到達原點禁止繼續後退 已確認",
+      "Q27: 互鎖 水壓低於最低允許值時禁止高壓水泵運轉（感測器位置待確認） 已確認",
+      "Q28: 互鎖 急停動作時所有運動與噴淋輸出必須關閉 已確認",
+      "Q29: 互鎖 烘乾時禁止任何噴淋 已確認"
+    ]
+  },
+  "signoff": {
+    "by": "PLC Studio E2E QA",
+    "date": "2026-12-23",
+    "hash": "d0aa53da560bef27"
+  }
+}

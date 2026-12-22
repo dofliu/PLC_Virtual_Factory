@@ -20,16 +20,16 @@ interface SpecIO {
 
 interface SpecSetpoint {
   name: string;
-  value: number | null;
+  value: number | string | null;
   unit?: string;
-  hysteresis?: number | null;
+  hysteresis?: number | string | null;
   source?: string;
   comment?: string;
 }
 
 interface SpecTimeout {
   name: string;
-  seconds: number | null;
+  seconds: number | string | null;
   source?: string;
   comment?: string;
 }
@@ -152,6 +152,8 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
   const [signoffState, setSignoffState] = useState<'unsigned' | 'valid' | 'stale'>('unsigned');
   const [signoffMsg, setSignoffMsg] = useState('規格尚未簽核');
   const [rackSuggestion, setRackSuggestion] = useState<RackSuggestion | null>(null);
+  const [revertedItems, setRevertedItems] = useState<Array<{ unit?: string; item?: string; field?: string; llm_value?: unknown; reason?: string }>>([]);
+  const [specPlan, setSpecPlan] = useState<{ external_inputs?: string[]; rack_notes?: string[] } | null>(null);
   const [programIssues, setProgramIssues] = useState<SpecIssue[]>([]);
   const [programOk, setProgramOk] = useState<boolean | null>(null);
 
@@ -182,7 +184,8 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
   const [buildLogs, setBuildLogs] = useState<string[]>([]);
 
   const activeProvider = useMemo(() => providers.find((p) => p.id === provider), [providers, provider]);
-  const unit = spec?.units?.[0] ?? null;
+  const [unitIdx, setUnitIdx] = useState(0);
+  const unit = spec?.units?.[unitIdx] ?? spec?.units?.[0] ?? null;
 
   useEffect(() => {
     fetch('/api/core/status')
@@ -253,9 +256,12 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
     if (d.spec) {
       setSpec(d.spec);
       setSpecJsonText(JSON.stringify(d.spec, null, 2));
+      setUnitIdx((prev) => (prev < (d.spec.units?.length ?? 0) ? prev : 0));
       const ans: Record<string, string> = {};
-      for (const q of d.spec.units?.[0]?.open_questions ?? []) {
-        ans[q.id] = q.answer ?? '';
+      for (const u of d.spec.units ?? []) {
+        for (const q of u.open_questions ?? []) {
+          ans[q.id] = q.answer ?? '';
+        }
       }
       setQaAnswers(ans);
     }
@@ -267,6 +273,8 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
     setSignoffState(d.signoff_state ?? 'unsigned');
     setSignoffMsg(d.signoff_message ?? '規格尚未簽核');
     setRackSuggestion(d.recommended_rack ?? null);
+    setRevertedItems(Array.isArray(d.reverted) ? d.reverted : []);
+    setSpecPlan(d.plan ?? d.spec?.plan ?? null);
   };
 
   const runSpecCheck = async (targetSpec: ControlSpec) => {
@@ -334,10 +342,10 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
     }
   };
 
-  const handleRefineSpec = async () => {
+  const handleRefineSpec = async (useLlm = true) => {
     if (!spec) return;
     setBusy(true);
-    setBusyMsg('正在套用回答 / 修改指示並重整控制規格...');
+    setBusyMsg(useLlm ? '正在套用回答 / 修改指示並 AI 重整控制規格...' : '正在以確定性規則將 Q&A 回答寫回規格...');
     setErrorMsg('');
     setSuccessMsg('');
     try {
@@ -350,13 +358,17 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
           instruction: refineInstruction,
           provider,
           model: model || undefined,
+          use_llm: useLlm,
         }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || '規格重整失敗');
       applyCheckPayload(d);
       setRefineInstruction('');
-      setSuccessMsg(`規格已更新（完整度 ${d.percent}% · 耗時 ${d.elapsed_s}s）`);
+      const rvCount = Array.isArray(d.reverted) ? d.reverted.length : 0;
+      setSuccessMsg(
+        `規格已更新（完整度 ${d.percent}% · 耗時 ${d.elapsed_s}s${rvCount > 0 ? ` · 攔截 ${rvCount} 項無來源數值` : ''}）`
+      );
     } catch (e: any) {
       setErrorMsg(e.message || String(e));
     } finally {
@@ -391,7 +403,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
     const r = await fetch('/api/spec/check_program', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ spec: targetSpec, st_code: code, unit_name: targetSpec.units?.[0]?.name }),
+      body: JSON.stringify({ spec: targetSpec, st_code: code, unit_name: targetSpec.units?.[unitIdx]?.name || targetSpec.units?.[0]?.name }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || '程式一致性檢查失敗');
@@ -510,7 +522,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
           requirement: `${spec.project}\n${unit?.description || ''}\n${requirement}`.trim(),
           provider,
           model: model || undefined,
-          st_code: stCode.trim() || undefined,
+          st_code: spec.units.length <= 1 && stCode.trim() ? stCode.trim() : undefined,
           control_spec: spec,
           rack_config: rackSuggestion ? { name: rackSuggestion.name, cpu: rackSuggestion.cpu, slots: rackSuggestion.slots } : undefined,
         }),
@@ -529,7 +541,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
     if (!spec || !unit) return;
     const nextSpec: ControlSpec = {
       ...spec,
-      units: [updater(unit), ...spec.units.slice(1)],
+      units: spec.units.map((u, idx) => (idx === unitIdx ? updater(u) : u)),
     };
     setSpec(nextSpec);
     setSpecJsonText(JSON.stringify(nextSpec, null, 2));
@@ -627,6 +639,20 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
       {/* Main Split Workspace */}
       <div className="spec-body">
         <div className="spec-main">
+          {spec && spec.units.length > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>控制單元 ({spec.units.length})：</span>
+              {spec.units.map((u, idx) => (
+                <button
+                  key={u.name}
+                  className={`spec-btn mini ${idx === unitIdx ? 'primary' : ''}`}
+                  onClick={() => setUnitIdx(idx)}
+                >
+                  {u.name} ({u.io?.length ?? 0} IO)
+                </button>
+              ))}
+            </div>
+          )}
           <div className="spec-tabs">
             {(
               [
@@ -780,7 +806,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                           <input
                             className="spec-cell-input"
                             type="number"
-                            value={s.value ?? ''}
+                            value={typeof s.value === 'number' ? s.value : ''}
                             placeholder="TBD"
                             onChange={(e) =>
                               updateUnit((u) => {
@@ -793,7 +819,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                           />
                         </td>
                         <td>{s.unit || '—'}</td>
-                        <td>{s.hysteresis ?? '—'}</td>
+                        <td>{typeof s.hysteresis === 'number' ? s.hysteresis : s.hysteresis || '—'}</td>
                         <td>
                           <span className={`src-pill ${s.source || 'tbd'}`}>{s.source || 'tbd'}</span>
                         </td>
@@ -821,7 +847,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                           <input
                             className="spec-cell-input"
                             type="number"
-                            value={t.seconds ?? ''}
+                            value={typeof t.seconds === 'number' ? t.seconds : ''}
                             placeholder="TBD"
                             onChange={(e) =>
                               updateUnit((u) => {
@@ -912,6 +938,30 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               </div>
             ) : tab === 'qa' ? (
               <div className="spec-sections">
+                {revertedItems.length > 0 && (
+                  <div className="spec-warn-box" style={{ marginBottom: 12 }}>
+                    <strong>E15 確定性防幻覺把關：已將 {revertedItems.length} 項缺少需求原文引述 (quote) 的 AI 推測值改回 TBD</strong>
+                    <ul style={{ margin: '6px 0 0 18px', fontSize: 12 }}>
+                      {revertedItems.slice(0, 8).map((rv, idx) => (
+                        <li key={idx}>
+                          <span className="mono">{rv.item}</span> ({rv.field}={String(rv.llm_value)}) — {rv.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {specPlan?.external_inputs && specPlan.external_inputs.length > 0 && (
+                  <div className="spec-card" style={{ marginBottom: 12 }}>
+                    <strong>需由製程 / 專業工程師提供（不在控制系統自動範圍內）</strong>
+                    <ul style={{ margin: '6px 0 0 18px', fontSize: 12 }}>
+                      {specPlan.external_inputs.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 <h4>待確認問題清單 (Open Questions)</h4>
                 {unit.open_questions.length === 0 ? (
                   <p className="spec-muted">目前無待確認問題。</p>
@@ -940,8 +990,11 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                   onChange={(e) => setRefineInstruction(e.target.value)}
                   placeholder="例：新增一組出口流量計 AI、將逾時改為 30 秒、增加超壓洩壓互鎖..."
                 />
-                <div style={{ marginTop: 10 }}>
-                  <button className="spec-btn primary" disabled={busy} onClick={handleRefineSpec}>
+                <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="spec-btn" disabled={busy} onClick={() => handleRefineSpec(false)}>
+                    快速寫回 Q&A 回答（確定性 / 免呼叫 AI）
+                  </button>
+                  <button className="spec-btn primary" disabled={busy} onClick={() => handleRefineSpec(true)}>
                     套用回答並 AI 重整規格
                   </button>
                 </div>
@@ -1091,7 +1144,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                 <div className="rack-rec-item cpu">Slot 1 · {rackSuggestion.cpu}</div>
                 {Object.entries(rackSuggestion.slots || {}).map(([slot, mod]) => (
                   <div key={slot} className="rack-rec-item">
-                    Slot {slot} · {mod}
+                    Slot {slot} · {typeof mod === 'string' ? mod : (mod as any)?.model || JSON.stringify(mod)}
                   </div>
                 ))}
               </div>

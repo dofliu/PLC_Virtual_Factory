@@ -1,10 +1,12 @@
 """Control Specification Studio (integrating PLC_ST_Auto E13 + E14/E15)."""
 
 from .spec_service import (
+    apply_spec_header,
     check_st_against_spec,
     export_st_bundle,
     list_spec_examples,
     load_spec_example,
+    merge_spec_invariants,
     recommend_rack_from_spec,
     sign_spec,
     spec_to_prompt_block,
@@ -20,12 +22,14 @@ from .spec_generator import (
 )
 
 __all__ = [
+    "apply_spec_header",
     "check_st_against_spec",
     "draft_spec_from_requirement",
     "export_st_bundle",
     "generate_st_from_spec",
     "list_spec_examples",
     "load_spec_example",
+    "merge_spec_invariants",
     "recommend_rack_from_spec",
     "refine_spec_with_answers",
     "sign_spec",

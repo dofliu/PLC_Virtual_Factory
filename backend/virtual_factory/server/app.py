@@ -52,6 +52,7 @@ from ..spec_studio import (
     generate_st_from_spec,
     list_spec_examples,
     load_spec_example,
+    merge_spec_invariants,
     refine_spec_with_answers,
     sign_spec,
     spec_to_prompt_block,
@@ -208,6 +209,13 @@ class SpecRefineRequest(BaseModel):
     model: str | None = None
     api_key: str | None = None
     base_url: str | None = None
+    use_llm: bool = True
+
+
+class SpecMergeInvariantsRequest(BaseModel):
+    scenario: dict[str, Any] | str
+    spec: dict[str, Any]
+    unit_name: str | None = None
 
 
 class SpecArtifactsRequest(BaseModel):
@@ -573,6 +581,13 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/spec/merge_invariants")
+    async def api_spec_merge_invariants(req: SpecMergeInvariantsRequest) -> dict[str, Any]:
+        try:
+            return {"ok": True, "scenario": merge_spec_invariants(req.scenario, req.spec, req.unit_name)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/spec/draft")
     async def api_spec_draft(req: SpecDraftRequest) -> dict[str, Any]:
         try:
@@ -600,6 +615,7 @@ def create_app(
                 model=req.model,
                 api_key=req.api_key,
                 base_url=req.base_url,
+                use_llm=req.use_llm,
             )
             return {"ok": True, **res}
         except Exception as exc:

@@ -267,10 +267,32 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
               </div>
 
               {hilStatus && (
-                <div style={{ fontSize: 11, color: hilStatus.connected ? '#047857' : '#b91c1c', fontWeight: 600, lineHeight: 1.5 }}>
-                  狀態：{hilStatus.connected ? '已連線' : '未連線'} · RTT {hilStatus.rtt_ms} ms · TX {hilStatus.tx_packets} / RX {hilStatus.rx_packets}
-                  {hilStatus.hil_mode === 'monitor' && ` · 輸出差異數 ${hilStatus.mismatch_count}`}
-                  {hilStatus.last_error && ` · 錯誤: ${hilStatus.last_error}`}
+                <div
+                  style={{
+                    fontSize: 11,
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    background: hilStatus.connected ? '#ecfdf5' : '#fef2f2',
+                    border: `1px solid ${hilStatus.connected ? '#a7f3d0' : '#fecaca'}`,
+                    color: hilStatus.connected ? '#065f46' : '#991b1b',
+                    fontWeight: 600,
+                    lineHeight: 1.55,
+                  }}
+                >
+                  <div>
+                    狀態：{hilStatus.connected ? '已連線' : '未連線'} · RTT {hilStatus.rtt_ms} ms
+                    {typeof hilStatus.rtt_avg_ms === 'number' && hilStatus.rtt_avg_ms > 0
+                      ? ` (min ${hilStatus.rtt_min_ms ?? 0} / avg ${hilStatus.rtt_avg_ms} / max ${hilStatus.rtt_max_ms ?? 0} ms)`
+                      : ''}
+                  </div>
+                  <div>
+                    封包：TX {hilStatus.tx_packets} / RX {hilStatus.rx_packets} · 狀態鏡像 (HR 2000+)：
+                    {hilStatus.telemetry_synced
+                      ? `同步中 (state=${hilStatus.remote_state_raw ?? 0}, alarm=${hilStatus.remote_alarm_code ?? 0}, cyc=${hilStatus.remote_cycle_count ?? 0})`
+                      : '未偵測（相容標準從站）'}
+                    {hilStatus.hil_mode === 'monitor' && ` · 輸出差異數 ${hilStatus.mismatch_count}`}
+                  </div>
+                  {hilStatus.last_error && <div>錯誤：{hilStatus.last_error}</div>}
                 </div>
               )}
             </div>

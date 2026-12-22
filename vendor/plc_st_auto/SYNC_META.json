@@ -1,10 +1,10 @@
 {
   "upstream_repo": "dofliu/PLC_ST_Auto",
-  "upstream_commit": "5b055bdc2e5d3b2dff9c5db9bbc9cc99af2eba24",
-  "upstream_short_commit": "5b055bd",
-  "upstream_subject": "E13: control specification model and deterministic spec checks (#115)",
-  "upstream_date": "2026-12-19T21:34:08Z",
-  "synced_at": "2026-12-20T05:20:09.388941+00:00",
-  "file_count": 293,
-  "total_bytes": 1935126
+  "upstream_commit": "06c947d152e2aeeda3e62b05f434ebc50ac69026",
+  "upstream_short_commit": "06c947d",
+  "upstream_subject": "E15: AI spec interview (spec draft / refine) with deterministic source checks (#117)",
+  "upstream_date": "2026-12-21T21:31:54Z",
+  "synced_at": "2026-12-22T19:00:49.889945+00:00",
+  "file_count": 299,
+  "total_bytes": 2016638
 }

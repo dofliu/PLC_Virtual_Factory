@@ -286,6 +286,14 @@ def _verify_stage1(st_code: str, wiring_dict: dict[str, Any], scene_id: str) -> 
         if m.section in ("input", "output") and m.name.lower() not in wired_tags:
             errors.append(f"ST 變數 `{m.name}` ({m.section}) 尚未加入 wiring_map.entries")
 
+    # Ensure OP-01 panel.start_pb is bound so SimulationRunner start_pulse can drive the cell
+    plant_signals = {e.plant_signal for e in wmap.entries if e.direction == "plant_to_plc"}
+    if "panel.start_pb" not in plant_signals:
+        errors.append(
+            "wiring_map.entries 必須將 ST 的啟動按鈕輸入（例如 I_StartPB / StartButton / start_pb）"
+            "映射至 `plant_signal: \"panel.start_pb\"`，否則 OP-01 啟動按鈕無法啟動自動循環！"
+        )
+
     return wmap, errors
 
 
@@ -554,7 +562,7 @@ _STAGE1A_ST_SYSTEM = """你是資深工業自動化 PLC 系統架構師，專精
    - 枚舉存取一律用 `E_CellState#IDLE`！
    - VAR 必須包含：`state : E_CellState;`、`AlarmCode : INT;`、`C_CycleCount : DINT;`、`alarmActive : BOOL;`、`blink : BOOL;`
    - 只用 `TON` 與 `R_TRIG` / `F_TRIG`，所有變數先宣告後使用。
-   - 類比輸入/輸出型別一律用 `REAL`（例如主軸轉速 `I_SpindleRpm : REAL;`）。
+   - 類比輸入/輸出：若無 %IW/%QW 位址可用 REAL；若機架或規格綁定 16-bit `%IW`/`%QW` 位址，請宣告為 `INT`（避免 32-bit REAL 位址寬度不符）。
    - 按下 `I_StartPB` 後，產線必須能在 2.5~5.0 秒內平順完成一次循環並持續自動重複循環。
 4. **嚴格機構閉環與計時器鐵律（違反將導致動作跳過而失敗）**：
    - **絕對禁止**讓多個相鄰狀態以 `OR` 共用同一個 `TON` 計時器（否則前一步 `Q=TRUE` 後 `IN` 沒歸零，下一步會在 10ms 內被直接跳過！）。每個需要計時的步驟必須宣告獨立 `TON` 實例。
@@ -622,12 +630,12 @@ JSON 結構：
 
 嚴格規定：
 1. `wiring_map.entries` 必須 100% 涵蓋所列出的每一個 `VAR_INPUT` (`direction: "plant_to_plc"`) 與 `VAR_OUTPUT` (`direction: "plc_to_plant"`)，不可多也不可少！
-2. 標準映射不可改名：
-   - `I_StartPB` -> `panel.start_pb` (NO, invert=false)
-   - `I_StopOk` -> `panel.stop_pb_pressed` (NC, invert=true)
-   - `I_ResetPB` -> `panel.reset_pb` (NO, invert=false)
-   - `I_EStopOk` -> `panel.estop_latched` (NC, invert=true)
-   - `Q_TowerGreen` -> `tower.green`, `Q_TowerYellow` -> `tower.yellow`, `Q_TowerRed` -> `tower.red`, `Q_Buzzer` -> `tower.buzzer`
+2. 標準映射不可改名（若 ST 使用 StartButton / EStop / StopPB / ResetPB 等名稱，亦必須對應至此標準 plant_signal）：
+   - 啟動按鈕 (`I_StartPB` / `StartButton` / `start_pb`) -> `panel.start_pb` (NO, invert=false)
+   - 停止按鈕 (`I_StopOk` / `StopPB` / `stop_ok`) -> `panel.stop_pb_pressed` (NC, invert=true)
+   - 復歸按鈕 (`I_ResetPB` / `ResetPB` / `reset_pb`) -> `panel.reset_pb` (NO, invert=false)
+   - 急停迴路 (`I_EStopOk` / `EStop` / `EStopOk` / `estop_ok`) -> `panel.estop_latched` (NC, invert=true)
+   - 三色燈塔 (`Q_TowerGreen` / `GreenLamp` 等) -> `tower.green`, `Q_TowerYellow` -> `tower.yellow`, `Q_TowerRed` -> `tower.red`, `Q_Buzzer` -> `tower.buzzer`
 3. 過載類 NC 輸入請對應到 `fault.<fault_id>` (contact="NC", invert=true)，並確保 `<fault_id>` 存在於 `manifest.faults`！
 4. 其他感測器請用 `sensor.<name>`，致動器請用 `actuator.<name>`；REAL 型別請用 `data_type: "REAL"`, `contact: "ANALOG"`, `address: "%IW64"` / `"%QW80"`。
 5. `rack_modules.model` 僅可選自：`CPU 1214C DC/DC/DC`, `SM 1221 DI8`, `SM 1221 DI16`, `SM 1222 DQ8`, `SM 1222 DQ16`, `SM 1223 DI8/DQ8`, `SM 1231 AI4`, `SM 1232 AQ2`, `SM 1234 AI4/AQ2`（最多 3 顆含 CPU）。
@@ -798,7 +806,12 @@ def generate_custom_production_line(
         for attempt in range(3):
             prompt = f"請為以下全新工業產線撰寫完整可閉環運行的 IEC 61131-3 ST 程式：\n{req_clean}"
             if spec_prompt_block:
-                prompt += f"\n\n{spec_prompt_block}"
+                prompt += (
+                    f"\n\n{spec_prompt_block}\n\n"
+                    "重要整合要求：請保留上述 CONTROL SPECIFICATION 的所有 I/O 點位名稱、型別、極性與常數，"
+                    "同時於 PROGRAM 內宣告 `state : E_CellState;`、`AlarmCode : INT;`、`C_CycleCount : DINT;` "
+                    "以及 `Q_TowerGreen / Q_TowerYellow / Q_TowerRed / Q_Buzzer` 輸出，並確保按下啟動按鈕後能在 3~6 秒內完成完整循環（避免過長秒數延時導致 12s 測試逾時）。"
+                )
             if st_errors:
                 if attempt > 0:
                     stage1_repairs += 1

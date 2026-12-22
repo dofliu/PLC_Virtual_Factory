@@ -1,0 +1,276 @@
+{
+  "scene_id": "automated_car_wash_gantry",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "盤面啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.6",
+      "contact": "NC",
+      "invert": true,
+      "description": "盤面停止按鈕 (未按 = TRUE)"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "故障復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.0",
+      "contact": "NC",
+      "invert": true,
+      "description": "盤面急停迴路 (正常 = TRUE)"
+    },
+    {
+      "plc_tag": "PB_Start",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "EStop_OK",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "安全繼電器急停回授 (TRUE = 未動作)"
+    },
+    {
+      "plc_tag": "PE_VehiclePos",
+      "plant_signal": "sensor.vehicle_pos",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "車輛定位光電"
+    },
+    {
+      "plc_tag": "LS_Home",
+      "plant_signal": "sensor.ls_home",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "龍門原點極限"
+    },
+    {
+      "plc_tag": "LS_RearEnd",
+      "plant_signal": "sensor.ls_rear_end",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "龍門後端極限"
+    },
+    {
+      "plc_tag": "PT_WaterPressure",
+      "plant_signal": "sensor.water_pressure",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW112",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "水壓 0~10 bar (虛擬試車給工程值；實機須加 INT 轉 REAL 標定)"
+    },
+    {
+      "plc_tag": "LT_Detergent",
+      "plant_signal": "sensor.detergent_level",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW114",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "洗劑液位 0~100% (虛擬試車給工程值；實機須加 INT 轉 REAL 標定)"
+    },
+    {
+      "plc_tag": "Gantry_Fwd",
+      "plant_signal": "actuator.gantry_fwd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "龍門前進"
+    },
+    {
+      "plc_tag": "Gantry_Rev",
+      "plant_signal": "actuator.gantry_rev",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "龍門後退"
+    },
+    {
+      "plc_tag": "Gantry_SlowCmd",
+      "plant_signal": "actuator.gantry_slow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "龍門緩速指令"
+    },
+    {
+      "plc_tag": "Pump_HighPressure",
+      "plant_signal": "actuator.pump_high_pressure",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "高壓水泵"
+    },
+    {
+      "plc_tag": "Valve_Foam",
+      "plant_signal": "actuator.valve_foam",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "藍色泡沫噴淋閥"
+    },
+    {
+      "plc_tag": "Valve_Rinse",
+      "plant_signal": "actuator.valve_rinse",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "清水沖洗閥"
+    },
+    {
+      "plc_tag": "Valve_Wax",
+      "plant_signal": "actuator.valve_wax",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "噴蠟閥"
+    },
+    {
+      "plc_tag": "Brush_Left",
+      "plant_signal": "actuator.brush_left",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "左側刷"
+    },
+    {
+      "plc_tag": "Brush_Right",
+      "plant_signal": "actuator.brush_right",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "右側刷"
+    },
+    {
+      "plc_tag": "Brush_Top",
+      "plant_signal": "actuator.brush_top",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "頂刷"
+    },
+    {
+      "plc_tag": "Fan_Dryer",
+      "plant_signal": "actuator.fan_dryer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "強力烘乾風機"
+    },
+    {
+      "plc_tag": "Lamp_Green",
+      "plant_signal": "actuator.release_lamp",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "放行綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔紅燈"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報蜂鳴器"
+    }
+  ]
+}

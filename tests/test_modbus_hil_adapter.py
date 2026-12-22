@@ -151,12 +151,22 @@ def test_modbus_hil_rest_endpoints_and_closed_loop_runner() -> None:
         s2 = r_step.json()
         assert s2["plc"]["outputs"]["Q_BeltMotor"] is True
         assert s2["sim"]["hil_status"]["rx_packets"] >= 1
+        # HR 2000..2003 state mirror syncs live state_label & RTT diagnostics over Modbus TCP
+        assert s2["sim"]["hil_status"]["telemetry_synced"] is True
+        assert s2["sim"]["hil_status"]["remote_state_raw"] != 0
+        assert "IDLE" not in s2["plc"]["state_label"]
+        assert s2["sim"]["hil_status"]["rtt_avg_ms"] >= 0.0
 
         # 4. Check /api/hil/status & /api/hil/tag_map consistency
         r_st = client.get("/api/hil/status")
         assert r_st.status_code == 200
         assert r_st.json()["adapter_mode"] == "modbus_hil"
         assert r_st.json()["test_gateway"]["running"] is True
+        assert "telemetry_hr_base" in r_st.json()["test_gateway"]
+
+        r_map = client.get("/api/hil/tag_map")
+        assert r_map.status_code == 200
+        assert len(r_map.json().get("telemetry_registers") or []) >= 3
 
         # 5. Switch back to direct and stop gateway
         r_back = client.post("/api/adapter", json={"mode": "direct"})
@@ -173,3 +183,28 @@ def test_modbus_hil_rest_endpoints_and_closed_loop_runner() -> None:
             json={"mode": "modbus_hil", "modbus_host": "127.0.0.1", "modbus_port": 1},
         )
         assert r_bad.status_code == 400
+
+
+def test_modbus_hil_graceful_fallback_without_hr2000() -> None:
+    scene = ConveyorSortingScene()
+    wmap = scene.default_wiring_map()
+    st_code = scene.default_st_code()
+    # Small slave buffer (size=1200) covers 0+ and 1000+ I/O but NOT HR 2000..2003
+    srv = ModbusSlaveServer(host="127.0.0.1", port=0, size=1200)
+    try:
+        adp = ModbusHilPLCAdapter(
+            host="127.0.0.1",
+            port=srv.port,
+            hil_mode="control",
+            wiring_map=wmap,
+            scene_id=scene.scene_id,
+        )
+        adp.load(st_code, scan_ms=10)
+        res = adp.step(1)
+        assert isinstance(res.snapshot, dict)
+        st = adp.get_hil_status()
+        assert st["connected"] is True
+        assert st["telemetry_synced"] is False
+        adp.close()
+    finally:
+        srv.close()

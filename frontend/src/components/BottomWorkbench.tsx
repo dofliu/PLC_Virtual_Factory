@@ -193,7 +193,7 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
           <span className="wb-meta">
             PLC_ST_Auto ·{' '}
             {state?.sim.adapter_mode === 'modbus_hil'
-              ? `Modbus HIL (${state?.sim.hil_status?.hil_mode === 'monitor' ? 'Monitor' : 'Control'} · ${state?.sim.hil_status?.rtt_ms ?? 0}ms)`
+              ? `Modbus HIL (${state?.sim.hil_status?.hil_mode === 'monitor' ? 'Monitor' : 'Control'} · ${state?.sim.hil_status?.rtt_ms ?? 0}ms${state?.sim.hil_status?.telemetry_synced ? ' · HR2000狀態同步' : ''})`
               : state?.sim.adapter_mode === 'http'
               ? 'HTTP'
               : 'Direct'}{' '}

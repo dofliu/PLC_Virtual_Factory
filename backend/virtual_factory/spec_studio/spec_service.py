@@ -37,6 +37,20 @@ def _spec_mod():
     return spec_mod
 
 
+def _spec_assets_mod():
+    _ensure_plc_st_importable()
+    import plc_st.spec_assets as assets_mod
+
+    return assets_mod
+
+
+def _spec_draft_mod():
+    _ensure_plc_st_importable()
+    import plc_st.spec_draft as draft_mod
+
+    return draft_mod
+
+
 def _select_unit(spec: dict[str, Any], unit_name: str | None = None) -> dict[str, Any]:
     units = spec.get("units") or []
     if not units:
@@ -141,8 +155,33 @@ def _count_io(spec: dict[str, Any]) -> dict[str, int]:
 
 
 def recommend_rack_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
-    """Deterministically recommend an S7-1200 rack configuration from spec I/O counts."""
+    """Deterministically recommend an S7-1200 rack configuration from spec I/O counts.
+
+    If `spec['plan']['rack']` was already planned by upstream E15 (`plc_st.spec_draft.plan_rack`),
+    normalize it for UI/hw_bridge compatibility while preserving plan metadata.
+    """
     io_counts = _count_io(spec)
+    plan = spec.get("plan") if isinstance(spec.get("plan"), dict) else None
+    planned_rack = plan.get("rack") if isinstance(plan, dict) and isinstance(plan.get("rack"), dict) else None
+    if planned_rack and planned_rack.get("cpu"):
+        flat_slots: dict[str, str] = {}
+        for slot_k, mod_v in (planned_rack.get("slots") or {}).items():
+            if isinstance(mod_v, dict):
+                flat_slots[str(slot_k)] = str(mod_v.get("model") or "")
+            else:
+                flat_slots[str(slot_k)] = str(mod_v)
+        cfg: dict[str, Any] = {
+            "name": str(planned_rack.get("name") or spec.get("project") or "Spec Recommended Rack"),
+            "cpu": str(planned_rack.get("cpu")),
+            "slots": flat_slots,
+            "io_summary": io_counts,
+        }
+        if plan.get("rack_notes"):
+            cfg["rack_notes"] = list(plan["rack_notes"])
+        if plan.get("io_with_spare"):
+            cfg["io_with_spare"] = dict(plan["io_with_spare"])
+        return cfg
+
     di, dq, ai, aq = io_counts["DI"], io_counts["DQ"], io_counts["AI"], io_counts["AQ"]
 
     # Choose CPU 1214C DC/DC/DC (14 DI, 10 DQ, 2 AI) or 1215C DC/DC/DC (14 DI, 10 DQ, 2 AI, 2 AQ)
@@ -220,6 +259,7 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
     spec = sp.load_spec(spec_input)
     report = sp.spec_check(spec)
     state, msg = sp.signoff_state(spec)
+    draft_meta = spec.get("draft") if isinstance(spec.get("draft"), dict) else {}
     return {
         "spec": spec,
         "spec_hash": sp.spec_hash(spec),
@@ -231,6 +271,8 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
         "signoff_message": msg,
         "recommended_rack": recommend_rack_from_spec(spec),
         "io_summary": _count_io(spec),
+        "reverted": list(draft_meta.get("reverted") or []),
+        "plan": spec.get("plan"),
     }
 
 
@@ -241,6 +283,65 @@ def sign_spec(spec_input: dict[str, Any], by: str, date: str | None = None) -> d
     sign_date = (date or "").strip() or _dt.date.today().isoformat()
     signed = sp.sign(spec, by=by, date=sign_date)
     return validate_spec(signed)
+
+
+def _consolidate_spec_for_single_program(spec: dict[str, Any]) -> dict[str, Any]:
+    """Merge multi-unit spec entries into one deduplicated unit for single-PROGRAM 3D cell checks."""
+    units = spec.get("units") or []
+    if len(units) <= 1:
+        return spec
+    seen_io: set[str] = set()
+    seen_sp: set[str] = set()
+    seen_to: set[str] = set()
+    seen_il: set[str] = set()
+    seen_sf: set[str] = set()
+    merged_io: list[dict[str, Any]] = []
+    merged_sp: list[dict[str, Any]] = []
+    merged_to: list[dict[str, Any]] = []
+    merged_il: list[dict[str, Any]] = []
+    merged_sf: list[dict[str, Any]] = []
+    for u in units:
+        for r in u.get("io") or []:
+            k = str(r.get("name") or "").lower()
+            if k and k not in seen_io:
+                seen_io.add(k)
+                merged_io.append(r)
+        for s in u.get("setpoints") or []:
+            k = str(s.get("name") or "").lower()
+            if k and k not in seen_sp:
+                seen_sp.add(k)
+                merged_sp.append(s)
+        for t in u.get("timeouts") or []:
+            k = str(t.get("name") or "").lower()
+            if k and k not in seen_to:
+                seen_to.add(k)
+                merged_to.append(t)
+        for il in u.get("interlocks") or []:
+            k = str(il.get("name") or "").lower()
+            if k and k not in seen_il:
+                seen_il.add(k)
+                merged_il.append(il)
+        for sf in u.get("safety_functions") or []:
+            k = str(sf.get("name") or "").lower()
+            if k and k not in seen_sf:
+                seen_sf.add(k)
+                merged_sf.append(sf)
+    return {
+        "spec_version": spec.get("spec_version", 1),
+        "project": spec.get("project", ""),
+        "units": [
+            {
+                "name": "UnifiedCell",
+                "io": merged_io,
+                "setpoints": merged_sp,
+                "timeouts": merged_to,
+                "sequences": [sq for u in units for sq in (u.get("sequences") or [])],
+                "interlocks": merged_il,
+                "safety_functions": merged_sf,
+                "open_questions": [],
+            }
+        ],
+    }
 
 
 def check_st_against_spec(
@@ -257,6 +358,13 @@ def check_st_against_spec(
     spec = sp.load_spec(spec_input)
     syntax_issues = checker_mod.check(st_code, profile)
     spec_issues = sp.check_program(spec, st_code, unit=unit_name or None)
+    if (
+        not unit_name
+        and len(spec.get("units") or []) > 1
+        and any("找不到規格單元" in str(getattr(i, "msg", "")) for i in spec_issues)
+    ):
+        consolidated = _consolidate_spec_for_single_program(spec)
+        spec_issues = sp.check_program(consolidated, st_code, unit=None)
     all_issues = [
         {
             "severity": str(getattr(i, "severity", "error")),
@@ -285,167 +393,93 @@ def spec_to_tags_csv(spec_input: dict[str, Any], unit_name: str | None = None) -
 
 
 def spec_to_prompt_block(spec_input: dict[str, Any], unit_name: str | None = None) -> str:
-    """E14: Build an authoritative CONTROL SPECIFICATION section for LLM ST generation prompts."""
+    """E14: Build an authoritative CONTROL SPECIFICATION section via upstream `plc_st.spec_assets`
+    combined with the unit's authoritative I/O declaration table (names, types, directions, AT addresses).
+    When `unit_name` is omitted and the spec defines multiple units, merges all units so 3D cell
+    generation receives the complete plant specification.
+    """
     sp = _spec_mod()
+    assets = _spec_assets_mod()
     spec = sp.load_spec(spec_input)
-    u = _select_unit(spec, unit_name)
-    state, msg = sp.signoff_state(spec)
-    lines = [
-        "=== CONTROL SPECIFICATION (AUTHORITATIVE — DO NOT INVENT OR ALTER VALUES) ===",
-        f"Project: {spec.get('project', '')}",
-        f"Unit / PROGRAM Name: {u.get('pou') or u.get('name')}",
-        f"Description: {u.get('description', '')}",
-        f"Spec Hash: {sp.spec_hash(spec)} ({state}: {msg})",
-        "",
-        "## I/O Points & Contact Polarity (declare EXACT names, types, directions, addresses):",
-    ]
-    for r in u.get("io") or []:
-        parts = [
-            f"- {r.get('name')}",
-            f": {r.get('type', 'BOOL')}",
-            f"[{r.get('direction', 'IN')}]",
+    units = spec.get("units") or []
+    selected = [_select_unit(spec, unit_name)] if (unit_name or len(units) <= 1) else units
+
+    sections: list[str] = []
+    for u in selected:
+        io_lines = [
+            "",
+            "I/O Tag Table (declare EXACT names, types, directions, and AT addresses):",
         ]
-        if r.get("address"):
-            parts.append(f"AT {r['address']}")
-        if r.get("contact"):
-            parts.append(f"contact={r['contact']}")
-        if r.get("active"):
-            parts.append(f"TRUE={r['active']}")
-        if r.get("fail_state"):
-            parts.append(f"fail_state={r['fail_state']}")
-        if r.get("safety") and r.get("safety") != "none":
-            parts.append(f"safety={r['safety']}")
-        if r.get("comment"):
-            parts.append(f"// {r['comment']}")
-        lines.append(" ".join(parts))
-
-    if u.get("setpoints"):
-        lines.append("\n## Setpoints (declare as VAR CONSTANT with EXACT values):")
-        for s in u["setpoints"]:
-            val = s.get("value")
-            src = s.get("source", "tbd")
-            hyst = f" (hysteresis={s['hysteresis']})" if s.get("hysteresis") is not None else ""
-            lines.append(
-                f"- {s.get('name')} = {val if val is not None else 'TBD'} {s.get('unit', '')}{hyst} [source={src}] {s.get('comment', '')}".strip()
-            )
-
-    if u.get("timeouts"):
-        lines.append("\n## Timeouts (use independent TON timers with EXACT PT values):")
-        for t in u["timeouts"]:
-            sec = t.get("seconds")
-            src = t.get("source", "tbd")
-            lines.append(
-                f"- {t.get('name')} = {sec if sec is not None else 'TBD'} s [source={src}] {t.get('comment', '')}".strip()
-            )
-
-    if u.get("sequences"):
-        lines.append("\n## Required Sequences:")
-        for seq in u["sequences"]:
-            lines.append(f"- {seq.get('name', 'Sequence')}: " + " -> ".join(str(x) for x in (seq.get("steps") or [])))
-
-    if u.get("interlocks"):
-        lines.append("\n## Hard Interlocks (MUST hold TRUE every PLC scan):")
-        for il in u["interlocks"]:
-            lines.append(f"- {il.get('name', 'Interlock')}: `{il.get('expr', '')}`")
-
-    if u.get("safety_functions"):
-        lines.append("\n## Safety Responsibilities:")
-        for sf in u["safety_functions"]:
-            resp = sf.get("responsibility", "")
-            ios = ", ".join(sf.get("io") or [])
-            lines.append(f"- {sf.get('name', '')} [{resp}] IO=[{ios}]: {sf.get('description', '')}")
-
-    lines.append(
-        "\nSTRICT RULES: For NC stop/estop/overload contacts, FALSE = triggered/open/wire-break; "
-        "NEVER write `NOT estop_ok` as a stop trigger! NEVER write to outputs marked `safety=hardwired`!"
-    )
-    return "\n".join(lines)
+        for r in u.get("io") or []:
+            parts = [f"- {r.get('name')} : {r.get('type', 'BOOL')} [{r.get('direction', 'IN')}]"]
+            if r.get("address"):
+                parts.append(f"AT {r['address']}")
+            if r.get("comment"):
+                parts.append(f"// {r['comment']}")
+            io_lines.append(" ".join(parts))
+        sections.append(assets.prompt_section(spec, u) + ("\n" + "\n".join(io_lines) if len(io_lines) > 2 else ""))
+    return "\n\n".join(sections)
 
 
-def spec_to_scenario_skeleton(spec_input: dict[str, Any], unit_name: str | None = None) -> dict[str, Any]:
-    """E14: Deterministically derive PLC_ST_Auto scenario JSON skeleton with invariants from spec."""
+def spec_to_scenario_skeleton(
+    spec_input: dict[str, Any],
+    unit_name: str | None = None,
+    scan_ms: int = 100,
+) -> dict[str, Any]:
+    """E14: Deterministically derive PLC_ST_Auto scenario JSON skeleton via `plc_st.spec_assets`."""
     sp = _spec_mod()
+    assets = _spec_assets_mod()
     spec = sp.load_spec(spec_input)
     u = _select_unit(spec, unit_name)
-    invariants = [
-        {"name": str(il.get("name") or f"IL_{idx + 1}"), "expr": str(il.get("expr") or "")}
-        for idx, il in enumerate(u.get("interlocks") or [])
-        if str(il.get("expr") or "").strip()
-    ]
-    init_set: dict[str, Any] = {}
-    for r in u.get("io") or []:
-        if str(r.get("direction") or "").upper() in ("IN", "INPUT"):
-            nm = str(r.get("name") or "")
-            if not nm:
-                continue
-            if str(r.get("type") or "BOOL").upper() == "BOOL":
-                # NC safety/stop contacts start healthy = TRUE
-                init_set[nm] = str(r.get("contact") or "").upper() == "NC"
-            else:
-                init_set[nm] = 0
+    return assets.scenario_skeleton(spec, u, scan_ms=scan_ms)
 
-    steps: list[dict[str, Any]] = [
-        {"name": "初始健康狀態待機 (NC 安全迴路閉合)", "set": init_set, "cycles": 5, "expect": {}}
-    ]
-    for seq in u.get("sequences") or []:
-        for i, st_txt in enumerate(seq.get("steps") or []):
-            steps.append(
-                {
-                    "name": f"{seq.get('name', 'SEQ')} 步驟 {i + 1}: {st_txt}",
-                    "cycles": 10,
-                    "expect": {},
-                }
-            )
-    for t in u.get("timeouts") or []:
-        sec = t.get("seconds")
-        cycles = int(sec * 10) if isinstance(sec, (int, float)) else 50
-        steps.append(
-            {
-                "name": f"逾時測試 {t.get('name', '')} ({sec if sec is not None else 'TBD'}s)",
-                "cycles": min(cycles, 6000),
-                "expect": {},
-            }
-        )
-    return {
-        "name": f"{spec.get('project', 'Spec')} — {u.get('name', 'Unit')} 自動衍生情境骨架",
-        "scan_ms": 100,
-        "spec_hash": sp.spec_hash(spec),
-        "invariants": invariants,
-        "steps": steps,
-    }
+
+def merge_spec_invariants(
+    scenario: dict[str, Any] | str,
+    spec_input: dict[str, Any],
+    unit_name: str | None = None,
+) -> dict[str, Any]:
+    """E14: Merge control spec invariants into an existing scenario without duplicates."""
+    sp = _spec_mod()
+    assets = _spec_assets_mod()
+    spec = sp.load_spec(spec_input)
+    u = _select_unit(spec, unit_name)
+    return assets.merge_invariants(scenario, spec, u)
 
 
 def spec_to_safety_assumptions(spec_input: dict[str, Any], unit_name: str | None = None) -> list[dict[str, str]]:
-    """E14: Pre-fill electrical polarity & safety responsibility checklist directly from spec."""
+    """E14: Pre-fill electrical polarity & safety responsibility checklist via `plc_st.spec_assets`."""
     sp = _spec_mod()
+    assets = _spec_assets_mod()
     spec = sp.load_spec(spec_input)
     u = _select_unit(spec, unit_name)
+    lines = assets.assumption_lines(spec, u)
     items: list[dict[str, str]] = []
-    for r in u.get("io") or []:
-        contact = str(r.get("contact") or "").upper()
-        fail_state = str(r.get("fail_state") or "")
-        safety = str(r.get("safety") or "none")
-        if contact == "NC" or safety != "none" or fail_state:
-            items.append(
-                {
-                    "category": "polarity" if safety == "none" else f"safety:{safety}",
-                    "point": str(r.get("name") or ""),
-                    "detail": (
-                        f"{r.get('name')} ({r.get('address', '-')}) "
-                        f"接點={contact or '類比'} / TRUE={r.get('active') or '—'} / "
-                        f"斷線值={fail_state or '待確認'} / 安全層級={safety}"
-                    ),
-                }
-            )
-    for sf in u.get("safety_functions") or []:
-        items.append(
-            {
-                "category": f"responsibility:{sf.get('responsibility', 'tbd')}",
-                "point": str(sf.get("name") or ""),
-                "detail": f"[{sf.get('responsibility', 'TBD')}] {sf.get('description', '')} (IO: {', '.join(sf.get('io') or [])})",
-            }
-        )
+    for line in lines:
+        cat = "polarity"
+        point = line.split(":", 1)[0].strip()
+        if "安全責任" in line:
+            cat = "responsibility"
+        elif "hardwired" in line:
+            cat = "safety:hardwired"
+        elif "備援" in line or "backup" in line:
+            cat = "safety:backup"
+        items.append({"category": cat, "point": point, "detail": line})
     return items
+
+
+def apply_spec_header(st_code: str, spec_input: dict[str, Any] | None, unit_name: str | None = None) -> str:
+    """E14: Idempotently prepend upstream ASSUMPTIONS header from control spec onto ST source."""
+    if not spec_input:
+        return st_code
+    try:
+        sp = _spec_mod()
+        assets = _spec_assets_mod()
+        spec = sp.load_spec(spec_input)
+        u = _select_unit(spec, unit_name)
+        return assets.apply_header(st_code, spec, u)
+    except Exception:
+        return st_code
 
 
 def _safety_header_comment(spec: dict[str, Any] | None, unit_name: str | None = None) -> str:
@@ -479,27 +513,29 @@ def export_st_bundle(
     control_spec: dict[str, Any] | None = None,
     unit_name: str | None = None,
 ) -> dict[str, Any]:
-    """Export ST code using integrated PLC_ST_Auto multi-vendor exporters."""
+    """Export ST code using integrated PLC_ST_Auto multi-vendor exporters (carrying E14 assumptions)."""
     _ensure_plc_st_importable()
     import plc_st.export as exp_mod
 
     fmt_clean = fmt.strip().lower()
     ext_map = {
-        "st": ("st", "text/plain"),
-        "scl": ("scl", "text/plain"),
-        "plcopen": ("xml", "application/xml"),
-        "l5x": ("L5X", "application/xml"),
-        "gx": ("txt", "text/plain"),
-        "sysmac": ("st", "text/plain"),
+        "st": ("st", "text/plain", "st"),
+        "scl": ("scl", "text/plain", "scl"),
+        "plcopen": ("xml", "application/xml", "plcopen"),
+        "l5x": ("L5X", "application/xml", "l5x"),
+        "gx": ("txt", "text/plain", "gxworks"),
+        "gxworks": ("txt", "text/plain", "gxworks"),
+        "sysmac": ("txt", "text/plain", "sysmac"),
     }
     if fmt_clean not in ext_map:
         raise ValueError(f"不支援的匯出格式: {fmt_clean}")
 
-    content = exp_mod.export(st_code, fmt_clean)
+    ext, mime, upstream_fmt = ext_map[fmt_clean]
+    prepared_st = apply_spec_header(st_code, control_spec, unit_name)
+    content = exp_mod.export(prepared_st, upstream_fmt)
     header = _safety_header_comment(control_spec, unit_name)
     if header and fmt_clean in ("st", "scl"):
         if fmt_clean == "scl":
-            # TIA Portal SCL prefers clean // header comments
             scl_lines = [
                 "// " + ln.lstrip("(*").rstrip("*)").lstrip("* ").strip()
                 for ln in header.strip().splitlines()
@@ -508,7 +544,6 @@ def export_st_bundle(
             content = "\n".join(scl_lines) + "\n\n" + content
         else:
             content = header + "\n" + content
-    ext, mime = ext_map[fmt_clean]
     base_name = (unit_name or (control_spec or {}).get("units", [{}])[0].get("name") or "program").strip()
     safe_base = "".join(c if (c.isalnum() or c in "_-") else "_" for c in base_name) or "program"
     return {

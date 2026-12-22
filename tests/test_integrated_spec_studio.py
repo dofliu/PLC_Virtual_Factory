@@ -20,8 +20,12 @@ from virtual_factory.server.app import create_app
 def test_vendored_core_is_active_and_has_sync_meta() -> None:
     core_path = get_plc_st_auto_path()
     assert (core_path / "plc_st" / "spec.py").is_file()
+    assert (core_path / "plc_st" / "spec_assets.py").is_file()
+    assert (core_path / "plc_st" / "spec_draft.py").is_file()
     meta = get_plc_st_auto_sync_meta()
-    assert meta.get("upstream_short_commit") == "5b055bd"
+    assert meta.get("upstream_repo") == "dofliu/PLC_ST_Auto"
+    assert len(str(meta.get("upstream_short_commit") or "")) >= 7
+    assert meta.get("upstream_short_commit") == "06c947d"
     assert meta.get("source_mode") == "vendored"
 
 
@@ -94,8 +98,8 @@ def test_spec_studio_full_rest_workflow() -> None:
         assert len(art["scenario_skeleton"]["invariants"]) >= 2
         assert len(art["safety_assumptions"]) >= 2
 
-        # 7. Multi-format export (SCL & PLCopen XML) with safety header
-        for fmt in ("scl", "plcopen"):
+        # 7. Multi-format export (SCL, PLCopen XML, GX Works3) with E14 safety assumptions
+        for fmt in ("scl", "plcopen", "gx"):
             r_exp = client.post(
                 "/api/export/bundle",
                 json={"st_code": st_code, "format": fmt, "control_spec": spec, "unit_name": "WaterTank"},
@@ -105,3 +109,81 @@ def test_spec_studio_full_rest_workflow() -> None:
             assert exp["size_bytes"] > 100
             if fmt == "scl":
                 assert "SAFETY RESPONSIBILITIES" in exp["content"]
+            if fmt in ("scl", "plcopen", "gx"):
+                assert "ASSUMPTIONS" in exp["content"] or "安全責任" in exp["content"]
+
+        # 8. E14 merge_invariants endpoint
+        base_sc = {"name": "base", "scan_ms": 100, "steps": [{"name": "init", "set": {}, "ms": 200}]}
+        r_m = client.post("/api/spec/merge_invariants", json={"scenario": base_sc, "spec": spec, "unit_name": "WaterTank"})
+        assert r_m.status_code == 200
+        merged_sc = r_m.json()["scenario"]
+        assert len(merged_sc["invariants"]) >= 2
+
+
+def test_e15_spec_draft_guard_and_deterministic_refine() -> None:
+    app = create_app(scene_id="conveyor_sorting", auto_start=False)
+    with TestClient(app) as client:
+        r_draft = client.post(
+            "/api/spec/draft",
+            json={
+                "requirement": "槽液位控制輸送泵浦：含啟動/停止按鈕、NC急停、液位傳送器，需防乾轉保護。",
+                "provider": "mock",
+            },
+        )
+        assert r_draft.status_code == 200
+        d = r_draft.json()
+        assert d["ok"] is True
+        # Mock reply deliberately hallucinates LEVEL_HIGH=80 and safety_relay without quote -> must be reverted
+        assert len(d["reverted"]) >= 2
+        unit = d["spec"]["units"][0]
+        sp_high = next(s for s in unit["setpoints"] if s["name"] == "LEVEL_HIGH")
+        assert sp_high["value"] == "TBD"
+        assert sp_high["source"] == "tbd"
+
+        # Auto-generated target questions can be answered deterministically without LLM
+        qs = unit["open_questions"]
+        q_high = next(q for q in qs if (q.get("target") or {}).get("name") == "LEVEL_HIGH")
+        r_ref = client.post(
+            "/api/spec/refine",
+            json={
+                "spec": d["spec"],
+                "answers": {q_high["id"]: "85 %"},
+                "use_llm": False,
+            },
+        )
+        assert r_ref.status_code == 200
+        ref = r_ref.json()
+        sp_high_after = next(s for s in ref["spec"]["units"][0]["setpoints"] if s["name"] == "LEVEL_HIGH")
+        assert sp_high_after["value"] == 85
+        assert sp_high_after["source"] == "user"
+
+
+def test_dynamic_scene_telemetry_and_stage1b_start_pb_guard() -> None:
+    from virtual_factory.ai_builder.custom_generator import _verify_stage1
+    from virtual_factory.engine.dynamic_scene import DynamicCustomScene
+
+    scene_dir = ROOT / "custom_scenes" / "automated_car_wash_gantry"
+    if scene_dir.is_dir():
+        sc = DynamicCustomScene(scene_dir)
+        lbl, alm, _ = sc.describe_plc_telemetry({"Step": 10, "AlarmCode": 0})
+        assert "IDLE" not in lbl
+        assert alm == 0
+        lbl2, _, _ = sc.describe_plc_telemetry({"Q_GantryFwd": True})
+        assert "RUNNING" in lbl2
+
+    simple_st = (
+        "PROGRAM WashMini\n"
+        "VAR_INPUT\n  StartBtn : BOOL;\nEND_VAR\n"
+        "VAR_OUTPUT\n  Q_Pump : BOOL;\nEND_VAR\n"
+        "Q_Pump := StartBtn;\n"
+        "END_PROGRAM\n"
+    )
+    bad_wmap = {
+        "scene_id": "wash_mini",
+        "entries": [
+            {"plc_tag": "StartBtn", "plant_signal": "sensor.start_btn", "direction": "plant_to_plc", "data_type": "BOOL", "address": "%I0.0", "contact": "NO", "invert": False},
+            {"plc_tag": "Q_Pump", "plant_signal": "actuator.pump", "direction": "plc_to_plant", "data_type": "BOOL", "address": "%Q0.0", "contact": "NO", "invert": False},
+        ],
+    }
+    _, errs = _verify_stage1(simple_st, bad_wmap, "wash_mini")
+    assert any("panel.start_pb" in e for e in errs)

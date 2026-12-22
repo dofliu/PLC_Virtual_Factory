@@ -118,6 +118,17 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
         self._mismatch_count: int = 0
         self._mismatched_tags: list[str] = []
         self._remote_outputs: dict[str, Any] = {}
+        self._state_tag: str = "state"
+        self._alarm_tag: str = "AlarmCode"
+        self._cycle_tag: str = "C_CycleCount"
+        self._telemetry_synced: bool = False
+        self._remote_state_raw: int | None = None
+        self._remote_alarm_code: int | None = None
+        self._remote_cycle_count: int | None = None
+        self._rtt_min_ms: float | None = None
+        self._rtt_max_ms: float = 0.0
+        self._rtt_sum_ms: float = 0.0
+        self._rtt_samples: int = 0
 
     def set_wiring_context(self, wiring_map: WiringMap, scene_id: str) -> None:
         with self._lock:
@@ -139,13 +150,52 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
     def check(self, code: str, profile: str = "iec") -> list[CheckIssue]:
         return self._shadow.check(code, profile=profile)
 
+    def _refresh_telemetry_tag_names(self, meta: list[IOVariableMeta]) -> None:
+        names = [m.name for m in meta]
+        lower_map = {n.lower(): n for n in names}
+        self._state_tag = next(
+            (lower_map[k] for k in ("state", "step_no", "step", "fsm_state", "seq_step") if k in lower_map),
+            "state",
+        )
+        self._alarm_tag = next(
+            (lower_map[k] for k in ("alarmcode", "alarm_code") if k in lower_map),
+            "AlarmCode",
+        )
+        self._cycle_tag = next(
+            (
+                lower_map[k]
+                for k in ("c_cyclecount", "c_batchcount", "c_placedcount", "cycle_count", "cyclecount")
+                if k in lower_map
+            ),
+            "C_CycleCount",
+        )
+
+    def _record_rtt(self) -> None:
+        rtt = float(self._client.last_rtt_ms or 0.0)
+        if rtt <= 0.0:
+            return
+        self._rtt_samples += 1
+        self._rtt_sum_ms += rtt
+        self._rtt_max_ms = max(self._rtt_max_ms, rtt)
+        if self._rtt_min_ms is None or rtt < self._rtt_min_ms:
+            self._rtt_min_ms = rtt
+
     def load(self, code: str, scan_ms: int = 10, profile: str = "iec") -> list[IOVariableMeta]:
         with self._lock:
             self._scan_ms = max(1, int(scan_ms))
             meta = self._shadow.load(code, scan_ms=self._scan_ms, profile=profile)
+            self._refresh_telemetry_tag_names(meta)
             self._last_snapshot = self._shadow.snapshot()
             self._cycles = 0
             self._time_ms = 0
+            self._telemetry_synced = False
+            self._remote_state_raw = None
+            self._remote_alarm_code = None
+            self._remote_cycle_count = None
+            self._rtt_min_ms = None
+            self._rtt_max_ms = 0.0
+            self._rtt_sum_ms = 0.0
+            self._rtt_samples = 0
             # Verify TCP connectivity upfront when switching into modbus_hil
             try:
                 if not self._client.is_connected:
@@ -153,6 +203,7 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
                 # Quick non-destructive read probe
                 if self._layout["out_bools"]:
                     self._client.read_coils(0, len(self._layout["out_bools"]))
+                    self._record_rtt()
                 self._connected = True
                 self._last_error = None
             except ModbusTCPError as exc:
@@ -172,9 +223,6 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
         in_bools = self._layout["in_bools"]
         in_regs = self._layout["in_regs"]
         try:
-            if in_bools:
-                bits = [bool(self._pending_inputs.get(r["plc_tag"], False)) for r in in_bools]
-                self._client.write_multiple_coils(1000, bits)
             if in_regs:
                 words: list[int] = []
                 for r in in_regs:
@@ -182,6 +230,11 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
                     words.extend(encode_modbus_registers(val, r["data_type"]))
                 if words:
                     self._client.write_multiple_registers(1000, words)
+                    self._record_rtt()
+            if in_bools:
+                bits = [bool(self._pending_inputs.get(r["plc_tag"], False)) for r in in_bools]
+                self._client.write_multiple_coils(1000, bits)
+                self._record_rtt()
             self._connected = True
             self._last_error = None
         except ModbusTCPError as exc:
@@ -197,15 +250,36 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
         try:
             if out_bools:
                 bits = self._client.read_coils(0, len(out_bools))
+                self._record_rtt()
                 for idx, r in enumerate(out_bools):
                     out[r["plc_tag"]] = bool(bits[idx]) if idx < len(bits) else False
             if out_regs and out_words > 0:
                 regs = self._client.read_holding_registers(0, out_words)
+                self._record_rtt()
                 offset = 0
                 for r in out_regs:
                     wc = int(r.get("word_count") or 1)
                     out[r["plc_tag"]] = decode_modbus_registers(regs[offset : offset + wc], r["data_type"])
                     offset += wc
+            # Optional HR 2000..2003 internal FSM state / AlarmCode / CycleCount mirror
+            try:
+                t_regs = self._client.read_holding_registers(2000, 4)
+                self._record_rtt()
+                if len(t_regs) >= 3:
+                    st_val = decode_modbus_registers([t_regs[0]], "INT")
+                    al_val = decode_modbus_registers([t_regs[1]], "INT")
+                    cy_val = decode_modbus_registers([t_regs[2]], "INT")
+                    self._telemetry_synced = True
+                    self._remote_state_raw = st_val
+                    self._remote_alarm_code = al_val
+                    self._remote_cycle_count = cy_val
+                    out[self._state_tag] = st_val
+                    out[self._alarm_tag] = al_val
+                    if self._cycle_tag in self._last_snapshot:
+                        out[self._cycle_tag] = cy_val
+            except ModbusTCPError:
+                # Third-party Modbus slaves without HR 2000..2003 remain fully supported
+                self._telemetry_synced = False
             self._connected = True
             self._last_error = None
             return out
@@ -290,6 +364,7 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
 
     def get_hil_status(self) -> dict[str, Any]:
         with self._lock:
+            avg_rtt = round(self._rtt_sum_ms / self._rtt_samples, 2) if self._rtt_samples > 0 else 0.0
             return {
                 "connected": self._connected,
                 "host": self.host,
@@ -297,11 +372,18 @@ class ModbusHilPLCAdapter(BasePLCAdapter):
                 "unit_id": self.unit_id,
                 "hil_mode": self.hil_mode,
                 "rtt_ms": self._client.last_rtt_ms,
+                "rtt_min_ms": round(self._rtt_min_ms, 2) if self._rtt_min_ms is not None else 0.0,
+                "rtt_avg_ms": avg_rtt,
+                "rtt_max_ms": round(self._rtt_max_ms, 2),
                 "tx_packets": self._client.tx_packets,
                 "rx_packets": self._client.rx_packets,
                 "mismatch_count": self._mismatch_count,
                 "mismatched_tags": list(self._mismatched_tags),
                 "tag_count": self._layout["total_tags"],
+                "telemetry_synced": self._telemetry_synced,
+                "remote_state_raw": self._remote_state_raw,
+                "remote_alarm_code": self._remote_alarm_code,
+                "remote_cycle_count": self._remote_cycle_count,
                 "last_error": self._last_error,
                 "remote_outputs_sample": dict(list(self._remote_outputs.items())[:10]),
             }
@@ -335,16 +417,21 @@ class VirtualPLCModbusGateway:
         self._dirty = threading.Event()
         self._stop = threading.Event()
         self._has_input_write = False
+        self._last_write_sync_ts = 0.0
         self.cycles = 0
 
-        def _on_write(_fc: int, addr: int, _cnt: int) -> None:
+        def _on_write(fc: int, addr: int, _cnt: int) -> None:
             if addr >= 1000:
                 self._has_input_write = True
+                # When both in_regs (FC16) and in_bools (FC15) are sent in a scan,
+                # defer PLC scan until in_bools arrives so analog+bool stay lockstep 1:1.
+                if fc in (6, 16) and self._layout["in_bools"]:
+                    return
                 try:
                     self._sync_plc_once()
+                    self._last_write_sync_ts = time.monotonic()
                 except Exception:
                     pass
-                self._dirty.set()
 
         self._server = ModbusSlaveServer(
             host=host,
@@ -407,6 +494,26 @@ class VirtualPLCModbusGateway:
                     self._server.holding_registers[out_offset + w_i] = words[w_i] if w_i < len(words) else 0
                 out_offset += wc
 
+            # Mirror internal FSM state enum, AlarmCode, CycleCount & cycles into HR 2000..2003
+            lower_snap = {str(k).lower(): v for k, v in snap.items()}
+            state_raw = next(
+                (lower_snap[k] for k in ("state", "step_no", "step", "fsm_state", "seq_step") if k in lower_snap),
+                0,
+            )
+            alarm_raw = lower_snap.get("alarmcode", lower_snap.get("alarm_code", 0))
+            cycle_raw = next(
+                (
+                    lower_snap[k]
+                    for k in ("c_cyclecount", "c_batchcount", "c_placedcount", "cycle_count", "cyclecount")
+                    if k in lower_snap
+                ),
+                0,
+            )
+            self._server.holding_registers[2000] = encode_modbus_registers(state_raw, "INT")[0]
+            self._server.holding_registers[2001] = encode_modbus_registers(alarm_raw, "INT")[0]
+            self._server.holding_registers[2002] = encode_modbus_registers(cycle_raw, "INT")[0]
+            self._server.holding_registers[2003] = int(self.cycles) & 0xFFFF
+
     def _loop(self) -> None:
         interval = max(0.02, self.scan_ms / 1000.0)
         while not self._stop.is_set():
@@ -414,12 +521,18 @@ class VirtualPLCModbusGateway:
             self._dirty.clear()
             if self._stop.is_set() or not self._has_input_write:
                 continue
+            # Only step asynchronously if no synchronous client write drove a scan recently
+            if time.monotonic() - self._last_write_sync_ts < max(0.06, interval * 3.0):
+                continue
             try:
                 self._sync_plc_once()
             except Exception:
                 pass
 
     def status(self) -> dict[str, Any]:
+        with self._server._lock:
+            state_raw = decode_modbus_registers([self._server.holding_registers[2000]], "INT")
+            alarm_raw = decode_modbus_registers([self._server.holding_registers[2001]], "INT")
         return {
             "running": not self._stop.is_set(),
             "host": self.host,
@@ -427,6 +540,9 @@ class VirtualPLCModbusGateway:
             "scene_id": self.scene_id,
             "cycles": self.cycles,
             "tag_count": self._layout["total_tags"],
+            "telemetry_hr_base": 2000,
+            "state_raw": state_raw,
+            "alarm_code": alarm_raw,
         }
 
     def close(self) -> None:

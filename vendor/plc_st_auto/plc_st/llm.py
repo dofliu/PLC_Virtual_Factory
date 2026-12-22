@@ -250,6 +250,12 @@ class Mock(Provider):
         if self.model.endswith("-slow"):  # 例:model=demo-slow,每次呼叫延遲 0.8 秒,用來示範串流時間軸
             import time
             time.sleep(0.8)
+        if "CONTROL SPEC DRAFT" in system or "CONTROL SPEC REFINE" in system:  # E15 AI 規格訪談
+            from .spec_draft import mock_draft_reply
+            if "CONTROL SPEC DRAFT" in system:
+                return "```json\n" + json.dumps(mock_draft_reply(), ensure_ascii=False) + "\n```"
+            m = re.search(r"Current draft:\n```json\n(.*?)```", user, re.S)  # refine:原樣回傳(回答由確定性規則寫回)
+            return "```json\n" + (m.group(1) if m else "{}") + "\n```"
         repair = "Your previous answer:" in user
         pou = re.search(r"Output exactly one complete (FUNCTION_BLOCK|FUNCTION|PROGRAM) (\w+)", system)
         if pou and pou.group(1) != "PROGRAM":  # E8a 多 POU 工作區:單一 FB / FUNCTION
@@ -337,14 +343,17 @@ Rules:
 {platform}"""
 
 
-def build_prompt(requirement, tags_text="", vendor="iec", context=None):
-    """回傳 (system, user)。context 為 RAG 檢索片段列表(M6 使用)。"""
+def build_prompt(requirement, tags_text="", vendor="iec", context=None, spec_text=None):
+    """回傳 (system, user)。context 為 RAG 檢索片段列表(M6 使用);spec_text 為控制規格區段(E14,
+    spec_assets.prompt_section),放在點位表之後、需求之前,並聲明以規格為準。"""
     parts = []
     if context:
         parts.append("Reference documentation (use only what is documented here):\n"
                      + "\n---\n".join(context))
     if tags_text.strip():
         parts.append("Tag table (declare these exactly):\n" + tags_text.strip())
+    if spec_text and spec_text.strip():
+        parts.append(spec_text.strip())
     parts.append("Requirement:\n" + requirement.strip())
     return system_prompt(vendor), "\n\n".join(parts)
 
@@ -444,15 +453,19 @@ def _missing_program(code):
 
 
 def generate_checked(provider, requirement, tags_text="", vendor="iec", context=None, max_rounds=3,
-                     scenario=None, on_round=None):
+                     scenario=None, on_round=None, spec_text=None, extra_check=None):
     """產生 → check(+情境驗證)→ 把 error 回饋 LLM 修正,最多 max_rounds 次修正。
     scenario 為 JSON 字串/dict(見 scenario.py);靜態檢查通過後才執行情境。
     on_round(round_no, code, issues) 於每一輪(含第 0 輪)評估後呼叫,供評測記錄每輪錯誤。
+    E14:spec_text 為控制規格 prompt 區段;extra_check(code) → list[Issue](例:spec.check_program 程式與規格一致),
+    其 error 與 check 的 error 一樣回饋修正。
     回傳 (code, issues, rounds);issues 為最後一輪結果(含 warning)。"""
-    system, user = build_prompt(requirement, tags_text, vendor, context)
+    system, user = build_prompt(requirement, tags_text, vendor, context, spec_text)
 
     def evaluate(code):
         issues = check(code, vendor) + _missing_program(code)
+        if extra_check is not None and not any(i.severity == "error" and i.msg.startswith("syntax") for i in issues):
+            issues = issues + list(extra_check(code))
         if scenario is not None and not any(i.severity == "error" for i in issues):
             issues = issues + _scenario_issues(code, scenario, vendor)
         return issues
