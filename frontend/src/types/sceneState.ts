@@ -129,6 +129,21 @@ export interface FaultStatus {
   category: 'mechanical' | 'electrical' | 'sensor' | 'material';
 }
 
+export interface HilStatusInfo {
+  connected: boolean;
+  host: string;
+  port: number;
+  unit_id: number;
+  hil_mode: 'control' | 'monitor';
+  rtt_ms: number;
+  tx_packets: number;
+  rx_packets: number;
+  mismatch_count: number;
+  mismatched_tags: string[];
+  tag_count: number;
+  last_error: string | null;
+}
+
 export interface SimulationClockState {
   running: boolean;
   sim_time_ms: number;
@@ -136,8 +151,9 @@ export interface SimulationClockState {
   scan_ms: number;
   physics_dt_ms: number;
   speed_scale: number;
-  adapter_mode: 'direct' | 'http';
+  adapter_mode: 'direct' | 'http' | 'modbus_hil';
   plc_error: string | null;
+  hil_status?: HilStatusInfo | null;
 }
 
 export interface SortingMetrics {

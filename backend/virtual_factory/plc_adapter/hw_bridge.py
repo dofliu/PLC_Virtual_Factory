@@ -74,15 +74,20 @@ def _infer_role(place_entry: dict[str, Any]) -> str:
     return "di"
 
 
+_RACK_ALLOWED_KEYS = {"catalog", "name", "note", "cpu", "sb", "slots"}
+
+
+def sanitize_rack_config(rack_config: dict[str, Any]) -> dict[str, Any]:
+    """Strip UI-only helper metadata (e.g. io_summary) before calling plc_st.rack.build."""
+    return {k: v for k, v in rack_config.items() if k in _RACK_ALLOWED_KEYS}
+
+
 def parse_plc_st_auto_rack(rack_config: dict[str, Any]) -> ParsedRackInfo:
     """Validate and parse a PLC_ST_Auto `rack.json` dict using `plc_st.rack.build`."""
     _ensure_plc_st_importable()
     import plc_st.rack as rack_mod
 
-    # Strip UI-only helper metadata (e.g. io_summary from recommend_rack_from_spec)
-    allowed_keys = {"catalog", "name", "note", "cpu", "sb", "slots"}
-    clean_cfg = {k: v for k, v in rack_config.items() if k in allowed_keys}
-    rk = rack_mod.build(clean_cfg)
+    rk = rack_mod.build(sanitize_rack_config(rack_config))
     modules: list[RackModuleSpec] = []
     for p in rk.places:
         place_val = p.get("place")
@@ -203,7 +208,7 @@ def crosscheck_st_with_rack(st_code: str, rack_config: dict[str, Any] | None) ->
     from plc_st import checker
     import plc_st.rack as rack_mod
 
-    rk = rack_mod.build(rack_config) if rack_config else None
+    rk = rack_mod.build(sanitize_rack_config(rack_config)) if rack_config else None
     try:
         raw_issues = checker.check(st_code, profile="iec", rack=rk)
     except TypeError:

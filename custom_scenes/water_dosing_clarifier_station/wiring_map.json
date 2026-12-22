@@ -1,0 +1,246 @@
+{
+  "scene_id": "water_dosing_clarifier_station",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕 (NC，正常=TRUE)"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停 (NC，硬接線安全繼電器)"
+    },
+    {
+      "plc_tag": "I_PumpOlOk",
+      "plant_signal": "fault.pump_overload",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "NC",
+      "invert": true,
+      "description": "進水泵過載保護 (NC，正常=TRUE)"
+    },
+    {
+      "plc_tag": "I_ChemLevelOk",
+      "plant_signal": "fault.chem_low_level",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "NC",
+      "invert": true,
+      "description": "PAC/PAM 藥槽低液位保護 (NC，正常=TRUE)"
+    },
+    {
+      "plc_tag": "I_HighLevelOk",
+      "plant_signal": "fault.sed_high_level",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NC",
+      "invert": true,
+      "description": "沉澱池超高液位保護 (NC，正常=TRUE)"
+    },
+    {
+      "plc_tag": "I_RawLevelPct",
+      "plant_signal": "sensor.raw_level_pct",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "快混槽原水液位 (0-100%)"
+    },
+    {
+      "plc_tag": "I_TurbidityNTU",
+      "plant_signal": "sensor.turbidity_ntu",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW66",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "出水濁度 (0-100 NTU)"
+    },
+    {
+      "plc_tag": "I_ScraperFwdLim",
+      "plant_signal": "sensor.scraper_fwd_lim",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "刮泥桁車前極限開關"
+    },
+    {
+      "plc_tag": "I_ScraperRevLim",
+      "plant_signal": "sensor.scraper_rev_lim",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "刮泥桁車後極限開關"
+    },
+    {
+      "plc_tag": "Q_InletPump",
+      "plant_signal": "actuator.inlet_pump",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "原水進水泵"
+    },
+    {
+      "plc_tag": "Q_FastMixer",
+      "plant_signal": "actuator.fast_mixer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "快混攪拌機"
+    },
+    {
+      "plc_tag": "Q_PacPump",
+      "plant_signal": "actuator.pac_pump",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "PAC 混凝劑計量泵"
+    },
+    {
+      "plc_tag": "Q_PamPump",
+      "plant_signal": "actuator.pam_pump",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "PAM 助凝劑計量泵"
+    },
+    {
+      "plc_tag": "Q_SlowMixer",
+      "plant_signal": "actuator.slow_mixer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "慢混絮凝槳葉"
+    },
+    {
+      "plc_tag": "Q_ScraperFwd",
+      "plant_signal": "actuator.scraper_fwd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "刮泥桁車前進"
+    },
+    {
+      "plc_tag": "Q_ScraperRev",
+      "plant_signal": "actuator.scraper_rev",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "刮泥桁車後退"
+    },
+    {
+      "plc_tag": "Q_SludgeValve",
+      "plant_signal": "actuator.sludge_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "排泥電動閥"
+    },
+    {
+      "plc_tag": "Q_DischargeValve",
+      "plant_signal": "actuator.discharge_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "清水放流電動閥"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "警示塔燈 綠 (運轉)"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "警示塔燈 黃 (待機)"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "警示塔燈 紅 (警報閃爍)"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX1.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "警示蜂鳴器"
+    }
+  ]
+}

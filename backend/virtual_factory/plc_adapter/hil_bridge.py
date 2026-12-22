@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import csv
 import io
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ..wiring.mapper import WiringMap
+if TYPE_CHECKING:
+    from ..wiring.mapper import WiringMap
 
 
 def build_hil_tag_map(wiring_map: WiringMap, scene_id: str) -> dict[str, Any]:
@@ -30,19 +31,31 @@ def build_hil_tag_map(wiring_map: WiringMap, scene_id: str) -> dict[str, Any]:
         if is_in and not is_analog:
             mb_area = "Discrete Input (1x)"
             mb_addr = 10001 + di_idx
+            hil_rw_coil = 1000 + di_idx
+            hil_rw_hr = None
+            word_cnt = 0
             di_idx += 1
         elif not is_in and not is_analog:
             mb_area = "Coil (0x)"
             mb_addr = 1 + co_idx
+            hil_rw_coil = co_idx
+            hil_rw_hr = None
+            word_cnt = 0
             co_idx += 1
         elif is_in and is_analog:
+            word_cnt = 2 if entry.data_type.upper() in ("REAL", "DINT") else 1
             mb_area = "Input Register (3x)"
             mb_addr = 30001 + ir_idx
-            ir_idx += 2 if entry.data_type.upper() in ("REAL", "DINT") else 1
+            hil_rw_coil = None
+            hil_rw_hr = 1000 + ir_idx
+            ir_idx += word_cnt
         else:
+            word_cnt = 2 if entry.data_type.upper() in ("REAL", "DINT") else 1
             mb_area = "Holding Register (4x)"
             mb_addr = 40001 + hr_idx
-            hr_idx += 2 if entry.data_type.upper() in ("REAL", "DINT") else 1
+            hil_rw_coil = None
+            hil_rw_hr = hr_idx
+            hr_idx += word_cnt
 
         opc_node = f'ns=3;s="{scene_id}"."{entry.plc_tag}"'
         rows.append(
@@ -56,6 +69,9 @@ def build_hil_tag_map(wiring_map: WiringMap, scene_id: str) -> dict[str, Any]:
                 "invert": entry.invert,
                 "modbus_area": mb_area,
                 "modbus_address": mb_addr,
+                "hil_rw_coil_addr": hil_rw_coil,
+                "hil_rw_hr_addr": hil_rw_hr,
+                "word_count": word_cnt,
                 "opcua_node_id": opc_node,
                 "description": entry.description,
             }

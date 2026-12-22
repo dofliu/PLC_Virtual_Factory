@@ -1,0 +1,317 @@
+{
+  "scene_name": "CELL-AI · 水處理混凝加藥與刮泥沉澱站",
+  "description": "原水進水、PAC/PAM 快混加藥、慢混絮凝、電動刮泥桁車排泥與濁度合格後清水放流的連續自動循環水處理工作站",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1221 DI16",
+      "role": "di",
+      "label": "按鈕/保護/極限開關輸入模組"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "泵/攪拌機/閥/塔燈輸出模組"
+    }
+  ],
+  "faults": [
+    {
+      "id": "pump_overload",
+      "label": "進水泵過載",
+      "description": "進水泵熱過載保護跳脫，產生警報碼 2 並停止全部輸出",
+      "category": "electrical"
+    },
+    {
+      "id": "chem_low_level",
+      "label": "藥槽低液位",
+      "description": "PAC/PAM 藥槽液位過低保護動作，產生警報碼 3，計量泵無法安全運轉",
+      "category": "material"
+    },
+    {
+      "id": "sed_high_level",
+      "label": "沉澱池超高液位",
+      "description": "沉澱池液位超過安全上限，產生警報碼 4，防止溢流",
+      "category": "sensor"
+    },
+    {
+      "id": "scraper_jam",
+      "label": "刮泥桁車卡阻",
+      "description": "刮泥桁車卡阻無法觸及前/後極限開關，狀態逾時導致卡住",
+      "category": "mechanical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "FILL (原水進水)",
+    "20": "FASTMIX (快混加藥)",
+    "30": "SLOWMIX (慢混絮凝)",
+    "40": "SCRAPE_FWD (刮泥前進)",
+    "50": "SLUDGE (排泥)",
+    "60": "SCRAPE_REV (刮泥後退)",
+    "70": "DISCHARGE (清水放流)",
+    "80": "CYCLE_DONE (循環完成)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "進水泵過載保護跳脫",
+    "3": "PAC/PAM 藥槽低液位",
+    "4": "沉澱池超高液位",
+    "5": "安全迴路異常 (停止按鈕/未知)"
+  },
+  "hud_metrics": [
+    {
+      "label": "完成循環數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "次",
+      "sub": "累計放流批次"
+    },
+    {
+      "label": "原水液位",
+      "key": "I_RawLevelPct",
+      "source": "plc",
+      "unit": "%",
+      "sub": "快混槽液位計"
+    },
+    {
+      "label": "出水濁度",
+      "key": "I_TurbidityNTU",
+      "source": "plc",
+      "unit": "NTU",
+      "sub": "放流門檻 < 5.0"
+    },
+    {
+      "label": "累計放流水量",
+      "key": "discharged_volume",
+      "source": "custom",
+      "unit": "m³",
+      "sub": "清水放流累計"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充原水",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空放流計數",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "inlet_pump",
+      "label": "原水進水泵",
+      "category": "actuator",
+      "worldAnchor": [
+        -3.6,
+        0.35,
+        1.2
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_InletPump",
+        "I_PumpOlOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tFill"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DI.4"
+      ],
+      "description": "將原水打入快混槽，附熱過載保護"
+    },
+    {
+      "id": "raw_water_tank",
+      "label": "原水快混槽",
+      "category": "bin",
+      "worldAnchor": [
+        -2.2,
+        0.9,
+        1.0
+      ],
+      "highlightRadius": 0.6,
+      "tags": [
+        "I_RawLevelPct",
+        "I_TurbidityNTU"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "AI.0",
+        "AI.1"
+      ],
+      "description": "可見水位升降與水色隨濁度變清澈"
+    },
+    {
+      "id": "fast_mixer",
+      "label": "快混攪拌機",
+      "category": "actuator",
+      "worldAnchor": [
+        -2.2,
+        1.8,
+        1.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_FastMixer"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tFast"
+      ],
+      "ledIds": [
+        "DQ.1"
+      ],
+      "description": "快速旋轉攪拌葉片，使藥劑與原水瞬間混合"
+    },
+    {
+      "id": "pac_dosing",
+      "label": "PAC 混凝劑計量泵與藥桶",
+      "category": "actuator",
+      "worldAnchor": [
+        -3.4,
+        0.5,
+        -0.6
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_PacPump",
+        "I_ChemLevelOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tFast"
+      ],
+      "ledIds": [
+        "DQ.2",
+        "DI.5"
+      ],
+      "description": "藍色藥桶，快混階段計量加入 PAC 混凝劑"
+    },
+    {
+      "id": "pam_dosing",
+      "label": "PAM 助凝劑計量泵與藥桶",
+      "category": "actuator",
+      "worldAnchor": [
+        -2.4,
+        0.5,
+        -0.6
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_PamPump",
+        "I_ChemLevelOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tFast"
+      ],
+      "ledIds": [
+        "DQ.3",
+        "DI.5"
+      ],
+      "description": "黃色藥桶，快混階段計量加入 PAM 助凝劑"
+    },
+    {
+      "id": "slow_mixer",
+      "label": "慢混絮凝槳葉",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.6,
+        1.2,
+        1.0
+      ],
+      "highlightRadius": 0.45,
+      "tags": [
+        "Q_SlowMixer"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tSlow"
+      ],
+      "ledIds": [
+        "DQ.4"
+      ],
+      "description": "低速絮凝槳葉，使膠羽成長並讓濁度明顯下降"
+    },
+    {
+      "id": "clarifier_basin",
+      "label": "矩形沉澱池",
+      "category": "bin",
+      "worldAnchor": [
+        1.8,
+        0.6,
+        0.6
+      ],
+      "highlightRadius": 0.8,
+      "tags": [
+        "I_HighLevelOk",
+        "I_TurbidityNTU"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.6",
+        "AI.1"
+      ],
+      "description": "膠羽沉降區，附超高液位保護開關"
+    },
+    {
+      "id": "scraper_bridge",
+      "label": "電動刮泥桁車",
+      "category": "actuator",
+      "worldAnchor": [
+        1.8,
+        1.1,
+        0.6
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Q_ScraperFwd",
+        "Q_ScraperRev"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tScrapeFwdTo",
+        "tScrapeRevTo"
+      ],
+      "ledIds": [
+        "DQ.5",
+        "DQ.6"
+      ],
+      "description": "沿軌道前後往復移動將池底污泥刮向集泥坑"
+    }
+  ],
+  "scene_id": "water_dosing_clarifier_station",
+  "created_by": "anthropic:claude-sonnet-5-5"
+}

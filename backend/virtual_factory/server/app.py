@@ -70,7 +70,12 @@ from ..spec_studio.advanced_services import (
 from ..spec_studio.import_back import run_import_back_audit
 from ..plc_adapter.hil_bridge import build_hil_tag_map
 from ..engine.sim_runner import SimulationRunner
-from ..plc_adapter import DirectPLCAdapter, PLCAdapterError, create_adapter
+from ..plc_adapter import (
+    DirectPLCAdapter,
+    PLCAdapterError,
+    VirtualPLCModbusGateway,
+    create_adapter,
+)
 from ..plc_adapter.hw_bridge import (
     list_plc_st_auto_rack_examples,
     load_plc_st_auto_rack_example,
@@ -120,6 +125,15 @@ class STLoadRequest(BaseModel):
 class AdapterSwitchRequest(BaseModel):
     mode: str = "direct"
     http_url: str | None = None
+    modbus_host: str = "127.0.0.1"
+    modbus_port: int = Field(default=502, ge=1, le=65535)
+    modbus_unit_id: int = Field(default=1, ge=0, le=255)
+    hil_mode: str = "control"
+
+
+class HilGatewayStartRequest(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = Field(default=0, ge=0, le=65535)
 
 
 class SceneSwitchRequest(BaseModel):
@@ -317,6 +331,7 @@ def create_app(
     hub = ConnectionHub()
     job_manager = BuildJobManager()
     rag_service = RAGService()
+    hil_gateway_holder: dict[str, VirtualPLCModbusGateway | None] = {"gw": None}
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -350,6 +365,9 @@ def create_app(
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+            if hil_gateway_holder["gw"] is not None:
+                hil_gateway_holder["gw"].close()
+                hil_gateway_holder["gw"] = None
             runner.close()
 
     app = FastAPI(
@@ -391,6 +409,8 @@ def create_app(
         try:
             new_scene = create_scene(req.scene_id)
             runner.switch_scene(new_scene)
+            if hil_gateway_holder["gw"] is not None:
+                hil_gateway_holder["gw"].reload(runner.st_code, runner.wiring_map, runner.scene.scene_id)
         except (KeyError, PLCAdapterError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         state = await _push_state()
@@ -722,6 +742,49 @@ def create_app(
         """Return deterministic OPC UA & Modbus TCP register map for the active 3D scene."""
         return build_hil_tag_map(runner.wiring_map, runner.scene.scene_id)
 
+    @app.get("/api/hil/status")
+    async def api_hil_status() -> dict[str, Any]:
+        """Return live Modbus TCP HIL connection telemetry and local test gateway status."""
+        hil_status = (
+            runner.adapter.get_hil_status() if hasattr(runner.adapter, "get_hil_status") else None
+        )
+        gw = hil_gateway_holder["gw"]
+        return {
+            "ok": True,
+            "adapter_mode": runner.adapter.mode,
+            "hil": hil_status,
+            "test_gateway": gw.status() if gw is not None else {"running": False},
+        }
+
+    @app.post("/api/hil/test_gateway/start")
+    async def api_hil_test_gateway_start(req: HilGatewayStartRequest) -> dict[str, Any]:
+        """Launch or reload the built-in VirtualPLC Modbus TCP Slave Gateway for local HIL testing."""
+        gw = hil_gateway_holder["gw"]
+        if gw is not None:
+            gw.reload(runner.st_code, runner.wiring_map, runner.scene.scene_id)
+        else:
+            try:
+                gw = VirtualPLCModbusGateway(
+                    st_code=runner.st_code,
+                    wiring_map=runner.wiring_map,
+                    scene_id=runner.scene.scene_id,
+                    host=req.host,
+                    port=req.port,
+                    scan_ms=runner.scan_ms,
+                )
+            except OSError as exc:
+                raise HTTPException(status_code=400, detail=f"啟動測試 Modbus 閘道失敗: {exc}") from exc
+            hil_gateway_holder["gw"] = gw
+        return {"ok": True, "gateway": gw.status()}
+
+    @app.post("/api/hil/test_gateway/stop")
+    async def api_hil_test_gateway_stop() -> dict[str, Any]:
+        gw = hil_gateway_holder["gw"]
+        if gw is not None:
+            gw.close()
+            hil_gateway_holder["gw"] = None
+        return {"ok": True, "gateway": {"running": False}}
+
     @app.post("/api/ladder/parse")
     async def api_parse_ladder(req: LadderParseRequest) -> dict[str, Any]:
         return st_to_ladder(req.st_code, max_rungs=req.max_rungs)
@@ -916,7 +979,14 @@ def create_app(
     @app.post("/api/adapter")
     async def switch_adapter(req: AdapterSwitchRequest) -> dict[str, Any]:
         try:
-            runner.switch_adapter(mode=req.mode, http_url=req.http_url or DEFAULT_PLC_HTTP_URL)
+            runner.switch_adapter(
+                mode=req.mode,
+                http_url=req.http_url or DEFAULT_PLC_HTTP_URL,
+                modbus_host=req.modbus_host,
+                modbus_port=req.modbus_port,
+                modbus_unit_id=req.modbus_unit_id,
+                hil_mode=req.hil_mode,
+            )
         except PLCAdapterError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         state = await _push_state()

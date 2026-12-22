@@ -308,9 +308,10 @@ def _verify_stage2(
     except Exception as exc:
         return {}, [f"動態載入 physics.py 失敗: {exc}"]
 
-    runner = SimulationRunner(scene=scene)
+    runner: SimulationRunner | None = None
     samples: dict[str, Any] = {}
     try:
+        runner = SimulationRunner(scene=scene)
         st0 = runner.get_state()
         init_label = st0.plc.state_label
         samples["t0_custom"] = st0.world.custom
@@ -496,7 +497,8 @@ def _verify_stage2(
     except Exception as exc:
         errors.append(f"閉環物理模擬執行失敗: {type(exc).__name__}: {exc}")
     finally:
-        runner.close()
+        if runner is not None:
+            runner.close()
 
     return samples, errors
 
@@ -761,38 +763,51 @@ def generate_custom_production_line(
     if has_user_st:
         st_code = user_st_code.strip()  # type: ignore[union-attr]
         emit("stage1a", 12, "以 PLC_ST_Auto 靜態檢查器 + 機架交叉比對驗證匯入的 ST 程式...")
+        import_errs: list[str] = []
         if rack_config:
             ck_issues = crosscheck_st_with_rack(st_code, rack_config)
             ck_errs = [i for i in ck_issues if i["severity"] == "error"]
             if ck_errs:
-                raise LLMError(
-                    "匯入的 ST 檢查未通過："
-                    + "; ".join(f"L{e['line']}: {e['msg']}" for e in ck_errs[:4])
-                )
+                import_errs.extend(f"L{e['line']}: {e['msg']}" for e in ck_errs[:6])
         adp = DirectPLCAdapter()
         try:
             issues = adp.check(st_code, profile="iec")
             errs = [i for i in issues if i.severity == "error"]
             if errs:
-                raise LLMError("使用者 ST 檢查未通過：" + "; ".join(f"L{e.line}: {e.msg}" for e in errs[:4]))
-            meta = adp.load(st_code, scan_ms=10)
-            st_meta_summary = [{"name": m.name, "section": m.section, "type": m.type} for m in meta if m.section in ("input", "output")]
+                import_errs.extend(f"L{e.line}: {e.msg}" for e in errs[:6])
+            if not import_errs:
+                meta = adp.load(st_code, scan_ms=10)
+                st_meta_summary = [{"name": m.name, "section": m.section, "type": m.type} for m in meta if m.section in ("input", "output")]
         finally:
             adp.close()
-    else:
-        emit("stage1a", 10, f"呼叫 {provider} ({model or '最新預設模型'}) 撰寫 IEC 61131-3 ST 控制程式...")
-        st_errors: list[str] = []
+
+        if import_errs:
+            if not req_clean:
+                raise LLMError("匯入的 ST 檢查未通過：" + "; ".join(import_errs[:4]))
+            # Auto-repair imported draft ST when requirement/spec context is available
+            stage1_repairs += 1
+            emit("stage1a", 15, f"匯入 ST 發現 {len(import_errs)} 個靜態問題，啟動 AI 自動修復...")
+            has_user_st = False
+            st_errors = import_errs
+
+    if not has_user_st:
+        if not st_meta_summary:
+            emit("stage1a", 10, f"呼叫 {provider} ({model or '最新預設模型'}) 撰寫 IEC 61131-3 ST 控制程式...")
+        st_errors_local = locals().get("st_errors", [])
+        st_errors = list(st_errors_local)
         for attempt in range(3):
             prompt = f"請為以下全新工業產線撰寫完整可閉環運行的 IEC 61131-3 ST 程式：\n{req_clean}"
             if spec_prompt_block:
                 prompt += f"\n\n{spec_prompt_block}"
-            if attempt > 0:
-                stage1_repairs += 1
-                emit("stage1a", 14 + attempt * 3, f"ST 靜態檢查自動修復 (第 {attempt} 次)：{st_errors[0][:100]}")
+            if st_errors:
+                if attempt > 0:
+                    stage1_repairs += 1
+                emit("stage1a", 14 + attempt * 3, f"ST 靜態檢查自動修復 (第 {attempt + 1} 次)：{st_errors[0][:100]}")
                 prompt += (
                     "\n\n前一次 ST 程式在 PLC_ST_Auto 檢查器中發生錯誤：\n"
                     + "\n".join(f"- {e}" for e in st_errors)
-                    + f"\n\n前次 ST 程式：\n```iecst\n{st_code}\n```\n請修正後重新輸出完整 ```iecst 區塊。"
+                    + (f"\n\n前次 ST 程式：\n```iecst\n{st_code}\n```" if st_code else "")
+                    + "\n請修正後重新輸出完整 ```iecst 區塊。"
                 )
             resp_st = call_llm(
                 provider=provider,
@@ -956,10 +971,10 @@ def generate_custom_production_line(
                 "\n=== PLC_ST_Auto S7-1200 真實類比通道換算規則 ===\n"
                 "此專案匯入自 PLC_ST_Auto 的 rack.json，類比點位 (INT) 必須輸出 S7-1200 原始整數值 (0..27648)！\n"
                 "你可以直接呼叫基類內建方法：\n"
-                "- `self.eng_to_raw('%IW64', eng=temp_c)` -> 自動依 rack.json 量程換算成 0..27648 INT\n"
+                "- `self.eng_to_raw('%IW64', eng=temp_c, eng_min=0.0, eng_max=100.0)` -> 自動依 rack.json 量程換算成 0..27648 INT（若未設 scale 會依 eng_min/eng_max 線性換算）\n"
                 "- `self.eng_to_raw('%IW64', special='overflow')` -> 回傳 32767 (上溢故障)\n"
                 "- `self.eng_to_raw('%IW80', special='underflow')` -> 回傳 -32768 (下溢/斷線故障)\n"
-                "- `self.raw_to_eng('%QW64', raw_speed)` -> 將 PLC 輸出的 AQ 原始值換回工程單位 (如 rpm)\n"
+                "- `self.raw_to_eng('%QW64', raw_speed, eng_min=0.0, eng_max=100.0)` -> 將 PLC 輸出的 AQ 原始值換回工程單位\n"
                 f"本機架類比通道清單：{json.dumps(list(parsed_rack.analog_by_addr.values()), ensure_ascii=False, indent=2)}\n"
             )
 

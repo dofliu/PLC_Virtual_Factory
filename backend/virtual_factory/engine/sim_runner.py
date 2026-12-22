@@ -86,9 +86,15 @@ class SimulationRunner:
             self._last_snapshot = self.adapter.snapshot()
             return self.wiring_map.inspect_bindings(self.adapter.get_meta())
 
-    def switch_adapter(self, mode: str, http_url: str | None = None) -> None:
+    def switch_adapter(self, mode: str, http_url: str | None = None, **kwargs: Any) -> None:
         with self._lock:
-            new_adapter = create_adapter(mode=mode, http_url=http_url)
+            new_adapter = create_adapter(
+                mode=mode,
+                http_url=http_url,
+                wiring_map=self.wiring_map,
+                scene_id=self.scene.scene_id,
+                **kwargs,
+            )
             try:
                 new_adapter.load(self.st_code, scan_ms=self.scan_ms)
             except Exception:
@@ -100,11 +106,15 @@ class SimulationRunner:
             self.scene.reset()
             self.sim_time_ms = 0
             self.plc_error = None
+            plant_signals = self.scene.read_plant_signals()
+            self.adapter.write_inputs(self.wiring_map.map_plant_to_plc(plant_signals))
             self._last_snapshot = self.adapter.snapshot()
 
     def update_wiring(self, wiring_map: WiringMap) -> list[dict[str, Any]]:
         with self._lock:
             self.wiring_map = wiring_map
+            if hasattr(self.adapter, "set_wiring_context"):
+                self.adapter.set_wiring_context(self.wiring_map, self.scene.scene_id)
             return self.wiring_map.inspect_bindings(self.adapter.get_meta())
 
     def apply_layout_and_rack(
@@ -133,6 +143,8 @@ class SimulationRunner:
                 self.scene.apply_layout(layout)
             self.wiring_map = wiring_map or self.scene.default_wiring_map()
             self.rack_modules = rack_modules if rack_modules else self.scene.default_rack_modules()
+            if hasattr(self.adapter, "set_wiring_context"):
+                self.adapter.set_wiring_context(self.wiring_map, self.scene.scene_id)
             code = st_code if (st_code and st_code.strip()) else self.scene.default_st_code()
             self.load_program(code, scan_ms=self.scan_ms, reset_scene=True)
             return self.get_state()
@@ -231,6 +243,15 @@ class SimulationRunner:
                 self._last_snapshot,
             )
 
+            hil_status = (
+                self.adapter.get_hil_status() if hasattr(self.adapter, "get_hil_status") else None
+            )
+            mode_val = (
+                self.adapter.mode
+                if self.adapter.mode in ("direct", "http", "modbus_hil")
+                else "direct"
+            )
+
             return SceneState(
                 scene_id=self.scene.scene_id,
                 scene_name=self.scene.scene_name,
@@ -241,8 +262,9 @@ class SimulationRunner:
                     scan_ms=self.scan_ms,
                     physics_dt_ms=self.physics_dt_ms,
                     speed_scale=self.speed_scale,
-                    adapter_mode="http" if self.adapter.mode == "http" else "direct",
+                    adapter_mode=mode_val,  # type: ignore[arg-type]
                     plc_error=self.plc_error,
+                    hil_status=hil_status,
                 ),
                 world=self.scene.build_world_state(),
                 panel=self.scene.build_panel_state(),

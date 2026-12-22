@@ -192,9 +192,23 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </button>
         </>
         )}
-        <button className="hdr-tool" onClick={onOpenAdapter} title="切換 PLCAdapter 模式">
+        <button
+          className="hdr-tool"
+          onClick={onOpenAdapter}
+          title={
+            state?.sim.adapter_mode === 'modbus_hil'
+              ? `Modbus TCP HIL (${state?.sim.hil_status?.host}:${state?.sim.hil_status?.port} · RTT ${state?.sim.hil_status?.rtt_ms ?? 0}ms)`
+              : '切換 PLCAdapter / Modbus HIL 模式'
+          }
+        >
           <IconCpu size={14} />
-          <span>{state?.sim.adapter_mode === 'http' ? 'HTTP' : 'Direct'}</span>
+          <span>
+            {state?.sim.adapter_mode === 'modbus_hil'
+              ? 'HIL'
+              : state?.sim.adapter_mode === 'http'
+              ? 'HTTP'
+              : 'Direct'}
+          </span>
         </button>
 
         <div className="telemetry-pill" title="模擬時間與 PLC 掃描週期">

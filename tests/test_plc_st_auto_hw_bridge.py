@@ -69,3 +69,27 @@ def test_plc_st_auto_examples_rest_endpoints():
         b = r2.json()["bundle"]
         assert "PROGRAM MixerHeat" in b["st_code"]
         assert b["rack_config"]["cpu"]["model"] == "CPU 1215C DC/DC/DC"
+
+
+def test_rack_config_with_io_summary_does_not_fail_crosscheck():
+    bundle = load_plc_st_auto_rack_example("mixer_1215c")
+    rack_with_meta = dict(bundle["rack_config"])
+    rack_with_meta["io_summary"] = {"DI": 4, "DQ": 4, "AI": 2, "AQ": 1}
+    parsed = parse_plc_st_auto_rack(rack_with_meta)
+    assert "CPU 1215C" in parsed.rack_modules[0].model
+    issues = crosscheck_st_with_rack(bundle["st_code"], rack_with_meta)
+    assert not any(i["severity"] == "error" for i in issues), f"Unexpected issues: {issues}"
+
+
+def test_unscaled_cpu_analog_channel_fallback():
+    from virtual_factory.engine.dynamic_scene import DynamicCustomScene
+
+    parsed = parse_plc_st_auto_rack({"cpu": {"model": "CPU 1214C DC/DC/DC"}, "slots": {}})
+    dummy = object.__new__(DynamicCustomScene)
+    dummy._parsed_rack = parsed
+    # Default CPU 1214C %IW64 is 0-10V without scale; eng_to_raw/raw_to_eng must fall back gracefully
+    raw_mid = dummy.eng_to_raw("%IW64", eng=50.0, eng_min=0.0, eng_max=100.0)
+    assert abs(raw_mid - 13824) <= 2
+    assert abs(dummy.raw_to_eng("%IW64", raw_mid, eng_min=0.0, eng_max=100.0) - 50.0) < 0.2
+    assert dummy.eng_to_raw("%IW64", special="overflow") == 32767
+    assert dummy.eng_to_raw("%IW64", special="underflow") == -32768

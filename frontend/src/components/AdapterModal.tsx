@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { HilStatusInfo } from '../types/sceneState';
 import { IconClose } from './Icons';
 
 interface AdapterModalProps {
   open: boolean;
-  currentMode: 'direct' | 'http';
+  currentMode: 'direct' | 'http' | 'modbus_hil';
+  hilStatus?: HilStatusInfo | null;
   onClose: () => void;
   onSwitched: () => void;
 }
@@ -11,16 +13,74 @@ interface AdapterModalProps {
 export const AdapterModal: React.FC<AdapterModalProps> = ({
   open,
   currentMode,
+  hilStatus,
   onClose,
   onSwitched,
 }) => {
-  const [mode, setMode] = useState<'direct' | 'http'>(currentMode);
+  const [mode, setMode] = useState<'direct' | 'http' | 'modbus_hil'>(currentMode);
   const [httpUrl, setHttpUrl] = useState('http://127.0.0.1:8765');
+  const [modbusHost, setModbusHost] = useState('127.0.0.1');
+  const [modbusPort, setModbusPort] = useState(502);
+  const [modbusUnitId, setModbusUnitId] = useState(1);
+  const [hilMode, setHilMode] = useState<'control' | 'monitor'>('control');
+  const [gwInfo, setGwInfo] = useState<{ running: boolean; host?: string; port?: number; cycles?: number; tag_count?: number } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [msgKind, setMsgKind] = useState<'ok' | 'err'>('ok');
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    setMode(currentMode);
+    if (hilStatus) {
+      setModbusHost(hilStatus.host || '127.0.0.1');
+      setModbusPort(hilStatus.port || 502);
+      setModbusUnitId(hilStatus.unit_id ?? 1);
+      setHilMode(hilStatus.hil_mode || 'control');
+    }
+    fetch('/api/hil/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.test_gateway) {
+          setGwInfo(d.test_gateway);
+          if (d.test_gateway.running && d.test_gateway.port && !hilStatus) {
+            setModbusHost(d.test_gateway.host || '127.0.0.1');
+            setModbusPort(d.test_gateway.port);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [open, currentMode]);
+
   if (!open) return null;
+
+  const startTestGateway = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch('/api/hil/test_gateway/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host: '127.0.0.1', port: 0 }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMsgKind('err');
+        setMsg(`啟動測試閘道失敗：${data.detail || res.statusText}`);
+      } else {
+        setGwInfo(data.gateway);
+        setModbusHost(data.gateway.host || '127.0.0.1');
+        setModbusPort(data.gateway.port);
+        setMode('modbus_hil');
+        setMsgKind('ok');
+        setMsg(`已啟動本機 VirtualPLC Modbus TCP 閘道 (${data.gateway.host}:${data.gateway.port})，可直接套用連線！`);
+      }
+    } catch (e) {
+      setMsgKind('err');
+      setMsg(`啟動錯誤：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const apply = async () => {
     setBusy(true);
@@ -29,7 +89,14 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
       const res = await fetch('/api/adapter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, http_url: httpUrl }),
+        body: JSON.stringify({
+          mode,
+          http_url: httpUrl,
+          modbus_host: modbusHost,
+          modbus_port: Number(modbusPort) || 502,
+          modbus_unit_id: Number(modbusUnitId) || 1,
+          hil_mode: hilMode,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -37,7 +104,11 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
         setMsg(`切換失敗：${data.detail || res.statusText}`);
       } else {
         setMsgKind('ok');
-        setMsg(`已切換至 ${mode.toUpperCase()} Adapter`);
+        const label =
+          mode === 'modbus_hil'
+            ? `Modbus TCP HIL (${modbusHost}:${modbusPort} · ${hilMode === 'control' ? '雙向閉環' : '唯讀監聽'})`
+            : mode.toUpperCase();
+        setMsg(`已切換至 ${label}`);
         onSwitched();
       }
     } catch (e) {
@@ -50,11 +121,11 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="dialog" onClick={(e) => e.stopPropagation()}>
+      <div className="dialog" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
         <div className="dialog-head">
           <div>
-            <h3>唯讀 PLCAdapter 連線設定</h3>
-            <p className="dialog-sub">支援本機唯讀 import 與 HTTP API 雙模式對接 PLC_ST_Auto</p>
+            <h3>PLCAdapter 與即時 HIL 連線設定</h3>
+            <p className="dialog-sub">支援本機 VirtualPLC、HTTP API 與即時 Modbus TCP 硬體在環 (HIL)</p>
           </div>
           <button className="icon-close" onClick={onClose} aria-label="關閉">
             <IconClose size={16} />
@@ -98,6 +169,111 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
                 onChange={(e) => setHttpUrl(e.target.value)}
               />
             </label>
+          )}
+
+          <label className={`radio-opt ${mode === 'modbus_hil' ? 'selected' : ''}`}>
+            <input
+              type="radio"
+              name="adapter"
+              checked={mode === 'modbus_hil'}
+              onChange={() => setMode('modbus_hil')}
+            />
+            <div>
+              <div className="opt-title">ModbusHilPLCAdapter（即時 Modbus TCP HIL 連線）</div>
+              <div className="opt-desc">
+                依 HIL 暫存器映射表即時讀寫 Coil (1000+/0+) 與 Holding Register，支援實機 S7-1200 MB_SERVER 或本機閘道測試。
+              </div>
+            </div>
+          </label>
+
+          {mode === 'modbus_hil' && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                border: '1px solid #bae6fd',
+                background: '#f0f9ff',
+                color: '#0f172a',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                overflow: 'hidden',
+              }}
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 0.8fr', gap: 8 }}>
+                <label className="field-stack" style={{ minWidth: 0 }}>
+                  <span>Modbus TCP Host</span>
+                  <input
+                    type="text"
+                    className="std-input"
+                    style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
+                    value={modbusHost}
+                    onChange={(e) => setModbusHost(e.target.value)}
+                  />
+                </label>
+                <label className="field-stack" style={{ minWidth: 0 }}>
+                  <span>Port</span>
+                  <input
+                    type="number"
+                    className="std-input"
+                    style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
+                    value={modbusPort}
+                    onChange={(e) => setModbusPort(Number(e.target.value))}
+                  />
+                </label>
+                <label className="field-stack" style={{ minWidth: 0 }}>
+                  <span>Unit ID</span>
+                  <input
+                    type="number"
+                    className="std-input"
+                    style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
+                    value={modbusUnitId}
+                    onChange={(e) => setModbusUnitId(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, flexWrap: 'wrap' }}>
+                <span style={{ color: '#475569', fontWeight: 600 }}>HIL 同步模式：</span>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: '#0f172a' }}>
+                  <input
+                    type="radio"
+                    name="hilMode"
+                    checked={hilMode === 'control'}
+                    onChange={() => setHilMode('control')}
+                  />
+                  <span>雙向閉環接管 (Control)</span>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: '#0f172a' }}>
+                  <input
+                    type="radio"
+                    name="hilMode"
+                    checked={hilMode === 'monitor'}
+                    onChange={() => setHilMode('monitor')}
+                  />
+                  <span>唯讀監聽比對 (Monitor)</span>
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="dlg-btn" onClick={startTestGateway} disabled={busy}>
+                  啟動本機測試 Modbus PLC 閘道
+                </button>
+                {gwInfo?.running && (
+                  <span style={{ fontSize: 11, color: '#0369a1', fontWeight: 600 }}>
+                    閘道運行中：{gwInfo.host}:{gwInfo.port}（{gwInfo.tag_count} 點）
+                  </span>
+                )}
+              </div>
+
+              {hilStatus && (
+                <div style={{ fontSize: 11, color: hilStatus.connected ? '#047857' : '#b91c1c', fontWeight: 600, lineHeight: 1.5 }}>
+                  狀態：{hilStatus.connected ? '已連線' : '未連線'} · RTT {hilStatus.rtt_ms} ms · TX {hilStatus.tx_packets} / RX {hilStatus.rx_packets}
+                  {hilStatus.hil_mode === 'monitor' && ` · 輸出差異數 ${hilStatus.mismatch_count}`}
+                  {hilStatus.last_error && ` · 錯誤: ${hilStatus.last_error}`}
+                </div>
+              )}
+            </div>
           )}
         </div>
 

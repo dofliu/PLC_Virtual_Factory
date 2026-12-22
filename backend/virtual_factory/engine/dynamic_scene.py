@@ -117,27 +117,53 @@ class DynamicCustomScene(BaseScene):
         eng: float | None = None,
         signal: float | None = None,
         special: str | None = None,
+        eng_min: float = 0.0,
+        eng_max: float = 100.0,
     ) -> int:
         """Convert engineering value / mA / V / fault ('overflow'|'underflow'|'wire_break') to S7-1200 INT raw."""
-        if self._parsed_rack:
-            ch = self._parsed_rack.get_channel(addr_or_channel)
-            if ch is not None:
-                return int(ch.raw_of(signal=signal, eng=eng, special=special))
         if special == "overflow":
             return 32767
         if special in ("underflow", "wire_break"):
             return -32768
-        val = 0.0 if eng is None else float(eng)
-        return max(-32768, min(32767, int(round(val))))
-
-    def raw_to_eng(self, addr_or_channel: str, raw: int | float, default: float = 0.0) -> float:
-        """Convert S7-1200 INT raw value (0..27648) back to engineering units via plc_st.analog."""
         if self._parsed_rack:
             ch = self._parsed_rack.get_channel(addr_or_channel)
             if ch is not None:
-                val = ch.eng_of_raw(int(round(float(raw))))
-                if val is not None:
-                    return float(val)
+                if eng is not None and not getattr(ch, "scale", None):
+                    span = max(1e-6, float(eng_max) - float(eng_min))
+                    ratio = (float(eng) - float(eng_min)) / span
+                    return max(0, min(27648, int(round(ratio * 27648.0))))
+                try:
+                    return int(ch.raw_of(signal=signal, eng=eng, special=special))
+                except Exception:
+                    if eng is not None:
+                        span = max(1e-6, float(eng_max) - float(eng_min))
+                        ratio = (float(eng) - float(eng_min)) / span
+                        return max(0, min(27648, int(round(ratio * 27648.0))))
+        val = 0.0 if eng is None else float(eng)
+        return max(-32768, min(32767, int(round(val))))
+
+    def raw_to_eng(
+        self,
+        addr_or_channel: str,
+        raw: int | float,
+        default: float = 0.0,
+        eng_min: float = 0.0,
+        eng_max: float = 100.0,
+    ) -> float:
+        """Convert S7-1200 INT raw value (0..27648) back to engineering units via plc_st.analog."""
+        raw_int = int(round(float(raw)))
+        if self._parsed_rack:
+            ch = self._parsed_rack.get_channel(addr_or_channel)
+            if ch is not None:
+                if getattr(ch, "scale", None):
+                    try:
+                        val = ch.eng_of_raw(raw_int)
+                        if val is not None:
+                            return float(val)
+                    except Exception:
+                        pass
+                span = float(eng_max) - float(eng_min)
+                return float(eng_min) + (max(0, min(27648, raw_int)) / 27648.0) * span
         return default
 
     def default_rack_modules(self) -> list[RackModuleSpec]:

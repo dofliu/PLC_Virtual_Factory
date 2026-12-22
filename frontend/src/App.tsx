@@ -153,6 +153,7 @@ export const App: React.FC = () => {
       <AdapterModal
         open={adapterOpen}
         currentMode={state?.sim.adapter_mode ?? 'direct'}
+        hilStatus={state?.sim.hil_status}
         onClose={() => setAdapterOpen(false)}
         onSwitched={refreshState}
       />

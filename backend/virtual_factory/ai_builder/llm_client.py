@@ -386,7 +386,8 @@ def call_llm(
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=key)
+            http_opts = types.HttpOptions(timeout=180_000)
+            client = genai.Client(api_key=key, http_options=http_opts)
             resp = client.models.generate_content(
                 model=chosen_model,
                 contents=user_prompt,
@@ -402,7 +403,24 @@ def call_llm(
     except LLMError:
         raise
     except Exception as exc:
-        raise LLMError(f"{spec['label']} ({chosen_model}) 呼叫失敗: {exc}") from exc
+        status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        body_detail = ""
+        resp_obj = getattr(exc, "response", None)
+        if resp_obj is not None:
+            try:
+                body_detail = getattr(resp_obj, "text", "") or ""
+            except Exception:
+                body_detail = ""
+        msg_json = getattr(exc, "message", None)
+        extra_parts = []
+        if status_code:
+            extra_parts.append(f"HTTP {status_code}")
+        if msg_json and str(msg_json) not in str(exc):
+            extra_parts.append(str(msg_json))
+        if body_detail:
+            extra_parts.append(body_detail[:300])
+        suffix = f" [{' | '.join(extra_parts)}]" if extra_parts else ""
+        raise LLMError(f"{spec['label']} ({chosen_model}) 呼叫失敗{suffix}: {exc}") from exc
 
     if not text:
         raise LLMError(f"{spec['label']} ({chosen_model}) 回傳空內容")

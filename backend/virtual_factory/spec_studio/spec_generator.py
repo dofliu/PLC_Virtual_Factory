@@ -108,7 +108,7 @@ _ST_FROM_SPEC_SYSTEM = """你是資深 Siemens S7-1200 / IEC 61131-3 ST 工程�
 4. **接點極性絕對不可寫反**：NC 接點（如 `I_EStopOk`, `I_StopOk`, `overflow_ok`）為 `FALSE` 時代表觸發/斷線/停機；運轉自保持條件寫 `AND I_EStopOk`，停止分支寫 `IF NOT I_EStopOk THEN ...`。
 5. 每個獨立延時步驟必須使用獨立的 `TON` 實例，且**所有 `TON` / `CTU` / `R_TRIG` 呼叫必須放在 `IF`/`CASE` 分支之外**（確保每掃描週期都被執行，避免 `safety:` 警告）。
 6. 禁止對 `safety=hardwired` 的輸出寫入。
-7. 檔頭附上精簡的 `(* ASSUMPTIONS: ... *)` 註解區塊。
+7. 檔頭附上精簡的 `(* ASSUMPTIONS: ... *)` 註解區塊；**嚴禁使用巢狀 `(* (* ... *) *)` 註解或未加註解的純文字（例如 `spec:`），所有程式區段均須符合 IEC 61131-3 語法**。
 """
 
 
@@ -284,6 +284,7 @@ def generate_st_from_spec(
             break
 
     return {
+        "ok": bool(last_check.get("ok")),
         "st_code": last_code,
         "check": last_check,
         "repairs": repairs,
