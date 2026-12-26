@@ -147,6 +147,8 @@ class SimulationRunner:
                 self.adapter.set_wiring_context(self.wiring_map, self.scene.scene_id)
             code = st_code if (st_code and st_code.strip()) else self.scene.default_st_code()
             self.load_program(code, scan_ms=self.scan_ms, reset_scene=True)
+            rec_scale = float((self.scene.custom_meta() or {}).get("recommended_time_scale") or 1.0)
+            self.speed_scale = max(0.1, min(20.0, rec_scale)) if rec_scale > 1.0 else 1.0
             return self.get_state()
 
     def get_wiring_status(self) -> list[dict[str, Any]]:
@@ -163,7 +165,7 @@ class SimulationRunner:
 
     def set_speed_scale(self, scale: float) -> None:
         with self._lock:
-            self.speed_scale = max(0.1, min(4.0, float(scale)))
+            self.speed_scale = max(0.1, min(20.0, float(scale)))
 
     def reset(self, warm: bool = False) -> SceneState:
         with self._lock:

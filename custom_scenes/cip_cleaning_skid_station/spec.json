@@ -1,0 +1,1373 @@
+{
+  "spec_version": 1,
+  "project": "CIP 原位清洗撬裝工作站",
+  "requirement": "請設計一套食品製藥級「CIP 原位清洗撬裝工作站（CIP Cleaning Skid Station）」，採用 Siemens S7-1200 控制。\n現場設備包含：清水沖洗槽、鹼洗加熱槽（含蒸氣加熱閥 Q_HeatValve 與供液溫度計 AI_SupplyTempC，量程 0-100°C）、酸洗槽、離心供液泵 Q_SupplyPump、回流抽水泵 Q_ReturnPump、清水閥 Q_WaterValve、鹼液閥 Q_CausticValve、酸液閥 Q_AcidValve、排放閥 Q_DrainValve、壓縮空氣吹掃閥 Q_AirPurgeValve、回流電導度計 AI_ConductivityMS（0-100 mS/cm）、儲槽低液位保護開關 I_TankLevelOk（NC，正常=TRUE，低液位跳脫）、流量確認開關 I_FlowOk（NO）、以及三色燈塔與蜂鳴器。\n電控盤標準接點：啟動按鈕 I_StartPB (NO)、停止按鈕 I_StopOk (NC)、復歸按鈕 I_ResetPB (NO)、急停安全迴路 I_EStopOk (NC)。\n控制序列：IDLE → 預沖洗 PRE_RINSE → 鹼洗加熱與循環 CAUSTIC_WASH → 中間沖洗 INTER_RINSE → 酸洗消毒 ACID_WASH → 最終沖洗 FINAL_RINSE → 空氣吹掃 AIR_PURGE → 完成計數回 IDLE。\n注意：鹼洗溫度設定值(°C)、回差(°C)、鹼洗電導度門檻(mS/cm)、酸洗電導度門檻(mS/cm)、以及各階段目標時間與逾時秒數目前尚未定案，請先維持 TBD 並提出確認問題。\n[修訂指示] 請依照回答補齊全部設定值、逾時秒數、互鎖確認與安全責任歸屬，保留完整 7 階段 CIP 流程；另將三色燈塔輸出命名統一標準化為 Q_TowerGreen, Q_TowerYellow, Q_TowerRed, Q_Buzzer。",
+  "units": [
+    {
+      "name": "CipSequence",
+      "description": "CIP 主順序控制：單一標準配方全自動執行 7 階段清洗（預沖洗、鹼洗、中間沖洗、酸洗、最終沖洗、空氣吹掃、完成計數），管理清洗介質閥與排放／吹掃閥、電導度判定、操作按鈕、ALARM 處理、完成計數、燈塔與蜂鳴器。",
+      "functions": [
+        "依 IDLE → PRE_RINSE → CAUSTIC_WASH → INTER_RINSE → ACID_WASH → FINAL_RINSE → AIR_PURGE → 完成計數 → IDLE 執行順序控制",
+        "僅提供全自動單一標準清洗配方，不提供手動維護模式",
+        "依階段單獨開啟清水閥、鹼液閥、酸液閥或空氣吹掃閥；階段切換之間關閉所有液閥",
+        "排放閥於預沖洗、中間沖洗、最終沖洗與空氣吹掃時開啟，鹼洗與酸洗循環時關閉",
+        "鹼洗完成條件：供液溫度達 CAUSTIC_TEMP_SP、回流電導度達 CAUSTIC_COND_LIMIT 下限，且 CAUSTIC_WASH_TIME 計時完成",
+        "酸洗完成條件：回流電導度達 ACID_COND_LIMIT 下限，且 ACID_WASH_TIME 計時完成",
+        "沖洗階段完成條件：目標時間完成且回流電導度低於 RINSE_COND_LIMIT",
+        "空氣吹掃依 AIR_PURGE_TIME 計時完成",
+        "不執行自動補酸／補鹼",
+        "向供液／回流泵單元與加熱單元發出各階段的運轉需求",
+        "各階段逾時監控；逾時即停泵關閥並進入 ALARM",
+        "電導度訊號（4-20 mA 對應 0-100 mS/cm）斷線（<4 mA／原始值 -32768）或超量程（原始值 32767）時觸發警報停機",
+        "停止、急停或故障時全部泵浦與閥門歸零；復歸後一律從 IDLE 重新執行完整清洗，不因復歸而自動啟動",
+        "以 C_CycleCount 累計完成批數",
+        "由主 PLC 與虛擬試車面板監控",
+        "燈塔：Q_TowerGreen=自動清洗運轉中，Q_TowerYellow=IDLE 待機，Q_TowerRed 與 Q_Buzzer=ALARM（急停或異常跳脫）；按復歸可消音"
+      ],
+      "io": [
+        {
+          "name": "I_StartPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "啟動按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "按下啟動",
+          "address": "%I0.0"
+        },
+        {
+          "name": "I_StopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "停止按鈕",
+          "contact": "NC",
+          "source": "doc",
+          "active": "未按停止",
+          "address": "%I0.1"
+        },
+        {
+          "name": "I_ResetPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "復歸按鈕（兼蜂鳴器消音）",
+          "contact": "NO",
+          "source": "doc",
+          "active": "按下復歸",
+          "address": "%I0.2"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "急停安全迴路狀態",
+          "contact": "NC",
+          "source": "doc",
+          "active": "急停迴路正常",
+          "address": "%I0.3"
+        },
+        {
+          "name": "AI_ConductivityMS",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "回流電導度，4-20 mA 對應 0-100 mS/cm",
+          "address": "%IW112"
+        },
+        {
+          "name": "Q_WaterValve",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "清水閥（氣動常閉，失電失氣關閉，無閥位回授）",
+          "address": "%Q0.0"
+        },
+        {
+          "name": "Q_CausticValve",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "鹼液閥（氣動常閉，失電失氣關閉，無閥位回授）",
+          "address": "%Q0.1"
+        },
+        {
+          "name": "Q_AcidValve",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "酸液閥（氣動常閉，失電失氣關閉，無閥位回授）",
+          "address": "%Q0.2"
+        },
+        {
+          "name": "Q_DrainValve",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "排放閥（氣動常閉，失電失氣關閉，無閥位回授）",
+          "address": "%Q0.3"
+        },
+        {
+          "name": "Q_AirPurgeValve",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "壓縮空氣吹掃閥（氣動常閉，失電失氣關閉，無閥位回授）",
+          "address": "%Q0.4"
+        },
+        {
+          "name": "Q_TowerRed",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "燈塔紅燈：ALARM 急停或異常跳脫",
+          "address": "%Q0.5"
+        },
+        {
+          "name": "Q_TowerYellow",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "燈塔黃燈：IDLE 待機",
+          "address": "%Q0.6"
+        },
+        {
+          "name": "Q_TowerGreen",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "燈塔綠燈：自動清洗運轉中",
+          "address": "%Q0.7"
+        },
+        {
+          "name": "Q_Buzzer",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "蜂鳴器：ALARM 時鳴響，按復歸可消音",
+          "address": "%Q1.0"
+        }
+      ],
+      "setpoints": [
+        {
+          "name": "CAUSTIC_COND_LIMIT",
+          "value": 45,
+          "source": "user",
+          "unit": "mS/cm",
+          "comment": "鹼洗電導度下限（濃度足夠）",
+          "hysteresis": 3
+        },
+        {
+          "name": "ACID_COND_LIMIT",
+          "value": 25,
+          "source": "user",
+          "unit": "mS/cm",
+          "comment": "酸洗電導度下限（濃度足夠）",
+          "hysteresis": 2
+        },
+        {
+          "name": "RINSE_COND_LIMIT",
+          "value": 2,
+          "source": "user",
+          "unit": "mS/cm",
+          "comment": "沖洗階段沖淨判定門檻（低於門檻視為沖淨）",
+          "hysteresis": 0.5
+        }
+      ],
+      "timeouts": [
+        {
+          "name": "PRE_RINSE_TIME",
+          "seconds": 10,
+          "source": "user",
+          "comment": "預沖洗目標時間"
+        },
+        {
+          "name": "PRE_RINSE_TIMEOUT",
+          "seconds": 25,
+          "source": "user",
+          "comment": "預沖洗逾時"
+        },
+        {
+          "name": "CAUSTIC_WASH_TIME",
+          "seconds": 20,
+          "source": "user",
+          "comment": "鹼洗循環目標時間"
+        },
+        {
+          "name": "CAUSTIC_WASH_TIMEOUT",
+          "seconds": 45,
+          "source": "user",
+          "comment": "鹼洗階段逾時"
+        },
+        {
+          "name": "INTER_RINSE_TIME",
+          "seconds": 10,
+          "source": "user",
+          "comment": "中間沖洗目標時間"
+        },
+        {
+          "name": "INTER_RINSE_TIMEOUT",
+          "seconds": 25,
+          "source": "user",
+          "comment": "中間沖洗逾時"
+        },
+        {
+          "name": "ACID_WASH_TIME",
+          "seconds": 15,
+          "source": "user",
+          "comment": "酸洗目標時間"
+        },
+        {
+          "name": "ACID_WASH_TIMEOUT",
+          "seconds": 35,
+          "source": "user",
+          "comment": "酸洗階段逾時"
+        },
+        {
+          "name": "FINAL_RINSE_TIME",
+          "seconds": 10,
+          "source": "user",
+          "comment": "最終沖洗目標時間"
+        },
+        {
+          "name": "FINAL_RINSE_TIMEOUT",
+          "seconds": 25,
+          "source": "user",
+          "comment": "最終沖洗逾時"
+        },
+        {
+          "name": "AIR_PURGE_TIME",
+          "seconds": 8,
+          "source": "user",
+          "comment": "空氣吹掃目標時間"
+        },
+        {
+          "name": "AIR_PURGE_TIMEOUT",
+          "seconds": 20,
+          "source": "user",
+          "comment": "空氣吹掃逾時"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "清洗啟動與階段順序",
+          "steps": [
+            "IDLE：黃燈亮；確認急停迴路正常、停止按鈕未動作、液位正常且無未復歸故障後，接受啟動按鈕；運轉中綠燈亮",
+            "PRE_RINSE：開清水閥與排放閥，供液泵送液、回流泵抽回；PRE_RINSE_TIME 完成且電導度低於 RINSE_COND_LIMIT 後進入下一階段",
+            "階段切換：關閉所有液閥後再開啟下一階段的介質閥",
+            "CAUSTIC_WASH：開鹼液閥、關排放閥，泵循環，確認流量後啟用加熱；溫度、電導度下限與 CAUSTIC_WASH_TIME 均滿足後停止加熱並進入下一階段",
+            "INTER_RINSE：開清水閥與排放閥，泵送液與抽回；INTER_RINSE_TIME 完成且電導度低於 RINSE_COND_LIMIT 後進入下一階段",
+            "ACID_WASH：開酸液閥、關排放閥，泵循環；電導度下限與 ACID_WASH_TIME 均滿足後進入下一階段",
+            "FINAL_RINSE：開清水閥與排放閥，泵送液與抽回；FINAL_RINSE_TIME 完成且電導度低於 RINSE_COND_LIMIT 後進入下一階段",
+            "AIR_PURGE：關閉液體供應閥，開吹掃閥與排放閥，回流泵協助排空（供液泵是否運轉待確認）；AIR_PURGE_TIME 完成後結束",
+            "COMPLETE：關閉輸出，C_CycleCount 加一，回到 IDLE"
+          ]
+        },
+        {
+          "name": "停止、故障與復歸",
+          "steps": [
+            "停止按鈕、急停或故障發生時，停止加熱，全部泵浦與閥門歸零",
+            "急停、異常跳脫或階段逾時：切換至 ALARM，紅燈與蜂鳴器動作",
+            "按復歸按鈕可消音；故障原因排除並人工復歸後回到 IDLE",
+            "重新按啟動後，從 PRE_RINSE 起執行完整清洗，不從中斷階段續行"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "鹼液閥與酸液閥不得同時開啟",
+          "expr": "NOT (Q_CausticValve AND Q_AcidValve)",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "空氣吹掃時不得開啟液體供應閥",
+          "expr": "NOT (Q_AirPurgeValve AND (Q_WaterValve OR Q_CausticValve OR Q_AcidValve))",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "急停未正常時不得開啟供液與吹掃閥",
+          "expr": "I_EStopOk OR NOT (Q_WaterValve OR Q_CausticValve OR Q_AcidValve OR Q_AirPurgeValve)",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "清水閥不得與鹼液閥或酸液閥同時開啟",
+          "expr": "NOT (Q_WaterValve AND (Q_CausticValve OR Q_AcidValve))",
+          "source": "tbd",
+          "quote": "嚴禁清水與酸鹼同時開啟"
+        },
+        {
+          "name": "鹼液或酸液循環時排放閥須關閉",
+          "expr": "NOT (Q_DrainValve AND (Q_CausticValve OR Q_AcidValve))",
+          "source": "tbd",
+          "quote": "鹼洗/酸洗循環時關閉排放閥回收至循環迴路"
+        },
+        {
+          "name": "急停未正常時排放閥歸零",
+          "expr": "I_EStopOk OR NOT Q_DrainValve",
+          "source": "tbd",
+          "quote": "停止、急停或故障後全部泵浦與閥門歸零安全停止"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "急停",
+          "description": "保護人員與設備，停止泵、加熱、化學液供應與壓縮空氣；由認證安全繼電器實作",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_EStopOk",
+            "Q_WaterValve",
+            "Q_CausticValve",
+            "Q_AcidValve",
+            "Q_AirPurgeValve"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "每個階段的清水閥、鹼液閥、酸液閥、排放閥、吹掃閥與兩台泵應如何開關？清水沖洗槽、鹼槽、酸槽的出口與回流如何切換？目前 I/O 清單沒有回流分向閥，酸鹼液是否回收至原槽？",
+          "id": "Q1",
+          "answer": "每階段由供液泵 Q_SupplyPump 送液、回流泵 Q_ReturnPump 抽回，依階段單獨開啟對應介質閥（清水/鹼液/酸液）或吹掃閥；排放閥 Q_DrainValve 於預沖洗、中間沖洗、最終沖洗與吹掃時開啟，鹼洗/酸洗循環時關閉排放閥回收至循環迴路。"
+        },
+        {
+          "question": "每個階段的完成條件是只看時間、只看電導度，還是兩者同時成立？接觸時間是否要在溫度、流量與電導度合格後才開始累計，條件中斷時暫停或歸零？",
+          "id": "Q2",
+          "answer": "鹼洗與酸洗需同時達溫度/電導度門檻且計時完成；沖洗階段以時間與電導度低於門檻共同判定。"
+        },
+        {
+          "question": "鹼洗與酸洗的電導度門檻是下限（濃度足夠）還是其他判定？是否需要依電導度自動補酸／補鹼？沖洗階段是否以電導度降至門檻以下作為合格條件？",
+          "id": "Q3",
+          "answer": "鹼洗與酸洗電導度門檻為下限(確保濃度足夠)，無自動補藥；沖洗階段電導度低於門檻視為沖淨。"
+        },
+        {
+          "question": "階段逾時後應停機報警、允許操作員確認後延長，還是跳至沖洗與排放？",
+          "id": "Q4",
+          "answer": "階段逾時立即停泵關閥並切換至 ALARM 狀態亮紅燈與蜂鳴器，需人工復歸。"
+        },
+        {
+          "question": "停止、急停、故障或停電復電後，應從哪一步恢復？若管路內有酸或鹼，是否必須先強制沖洗才能結束週期？",
+          "id": "Q5",
+          "answer": "停止、急停或故障後全部泵浦與閥門歸零安全停止，復歸後一律從 IDLE 重新執行完整清洗。"
+        },
+        {
+          "question": "清水與酸鹼液閥是否允許同時開啟（例如稀釋配液）？階段切換時是否需要排空步驟，以避免酸鹼混合或混入清水槽？",
+          "id": "Q6",
+          "answer": "嚴禁清水與酸鹼同時開啟，階段切換之間關閉所有液閥避免交叉污染。"
+        },
+        {
+          "question": "是否需要手動／維護模式、單一階段執行，或多組清洗配方？",
+          "id": "Q7",
+          "answer": "僅需全自動單一標準清洗配方，無需手動維護模式。"
+        },
+        {
+          "question": "是否使用 HMI／SCADA？完成次數、參數權限、警報歷史與批次清洗紀錄有何要求？計數值是否需斷電保持，由誰可以清零？",
+          "id": "Q8",
+          "answer": "由主 PLC 與虛擬試車面板監控，C_CycleCount 累計完成批數。"
+        },
+        {
+          "question": "燈塔實際顏色為何？待機、運轉、完成、停止、故障各狀態的燈號與蜂鳴器行為為何，蜂鳴器如何消音？",
+          "id": "Q9",
+          "answer": "綠燈=自動清洗運轉中，黃燈=IDLE待機，紅燈+蜂鳴器=ALARM急停或異常跳脫，按下復歸可消音。"
+        },
+        {
+          "question": "各閥是常閉或常開型？失電、失氣時應停在什麼位置？是否有閥位開關回授可供確認？",
+          "id": "Q10",
+          "answer": "所有氣動閥皆為常閉型 (NC fail-close)，失電失氣自動關閉，無額外閥位開關。"
+        },
+        {
+          "question": "電導度計的訊號型式為何（例如 4-20 mA）？斷線、超量程時如何處置？是否需要溫度補償？",
+          "id": "Q11",
+          "answer": "4-20mA 類比訊號對應 0-100 mS/cm；斷線(<4mA/-32768)或超量程(32767)觸發警報停機。"
+        },
+        {
+          "id": "Q12",
+          "question": "設定值 CAUSTIC_COND_LIMIT(鹼洗電導度門檻)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "CAUSTIC_COND_LIMIT"
+          },
+          "answer": "45 mS/cm (回差 = 3 mS/cm)"
+        },
+        {
+          "id": "Q13",
+          "question": "設定值 ACID_COND_LIMIT(酸洗電導度門檻)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "ACID_COND_LIMIT"
+          },
+          "answer": "25 mS/cm (回差 = 2 mS/cm)"
+        },
+        {
+          "id": "Q14",
+          "question": "設定值 RINSE_COND_LIMIT(中間沖洗／最終沖洗的清水判定門檻（是否採用待確認）)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "RINSE_COND_LIMIT"
+          },
+          "answer": "2 mS/cm (回差 = 0.5 mS/cm)"
+        },
+        {
+          "id": "Q15",
+          "question": "逾時 PRE_RINSE_TIME(預沖洗目標時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "PRE_RINSE_TIME"
+          },
+          "answer": "10"
+        },
+        {
+          "id": "Q16",
+          "question": "逾時 PRE_RINSE_TIMEOUT(預沖洗逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "PRE_RINSE_TIMEOUT"
+          },
+          "answer": "25"
+        },
+        {
+          "id": "Q17",
+          "question": "逾時 CAUSTIC_WASH_TIME(鹼洗循環目標時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "CAUSTIC_WASH_TIME"
+          },
+          "answer": "20"
+        },
+        {
+          "id": "Q18",
+          "question": "逾時 CAUSTIC_WASH_TIMEOUT(鹼洗階段逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "CAUSTIC_WASH_TIMEOUT"
+          },
+          "answer": "45"
+        },
+        {
+          "id": "Q19",
+          "question": "逾時 INTER_RINSE_TIME(中間沖洗目標時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "INTER_RINSE_TIME"
+          },
+          "answer": "10"
+        },
+        {
+          "id": "Q20",
+          "question": "逾時 INTER_RINSE_TIMEOUT(中間沖洗逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "INTER_RINSE_TIMEOUT"
+          },
+          "answer": "25"
+        },
+        {
+          "id": "Q21",
+          "question": "逾時 ACID_WASH_TIME(酸洗目標時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "ACID_WASH_TIME"
+          },
+          "answer": "15"
+        },
+        {
+          "id": "Q22",
+          "question": "逾時 ACID_WASH_TIMEOUT(酸洗階段逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "ACID_WASH_TIMEOUT"
+          },
+          "answer": "35"
+        },
+        {
+          "id": "Q23",
+          "question": "逾時 FINAL_RINSE_TIME(最終沖洗目標時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "FINAL_RINSE_TIME"
+          },
+          "answer": "10"
+        },
+        {
+          "id": "Q24",
+          "question": "逾時 FINAL_RINSE_TIMEOUT(最終沖洗逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "FINAL_RINSE_TIMEOUT"
+          },
+          "answer": "25"
+        },
+        {
+          "id": "Q25",
+          "question": "逾時 AIR_PURGE_TIME(空氣吹掃目標時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "AIR_PURGE_TIME"
+          },
+          "answer": "8"
+        },
+        {
+          "id": "Q26",
+          "question": "逾時 AIR_PURGE_TIMEOUT(空氣吹掃逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "AIR_PURGE_TIMEOUT"
+          },
+          "answer": "20"
+        },
+        {
+          "id": "Q27",
+          "question": "互鎖「鹼液閥與酸液閥不得同時開啟」:NOT (Q_CausticValve AND Q_AcidValve) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "鹼液閥與酸液閥不得同時開啟"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q28",
+          "question": "互鎖「空氣吹掃時不得開啟液體供應閥」:NOT (Q_AirPurgeValve AND (Q_WaterValve OR Q_CausticValve OR Q_AcidValve)) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "空氣吹掃時不得開啟液體供應閥"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q29",
+          "question": "互鎖「急停未正常時不得開啟供液與吹掃閥」:I_EStopOk OR NOT (Q_WaterValve OR Q_CausticValve OR Q_AcidValve OR Q_AirPurgeValve) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "急停未正常時不得開啟供液與吹掃閥"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q30",
+          "question": "安全功能「急停」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "急停"
+          },
+          "answer": "safety_relay"
+        },
+        {
+          "question": "鹼洗升溫逾時 30 s 加上接觸時間 20 s 為 50 s，已超過鹼洗階段逾時 45 s。階段逾時是從進入階段起算嗎？應調整哪一個數值？",
+          "id": "Q58"
+        },
+        {
+          "question": "各階段時間僅 8～45 s，這些是虛擬試車用的縮時值，還是現場正式生產值？若為縮時值，正式值為何？",
+          "id": "Q59"
+        },
+        {
+          "question": "鹼洗／酸洗接觸時間是否須在溫度（僅鹼洗）、流量與電導度合格後才開始累計？條件中斷時暫停還是歸零？",
+          "id": "Q60"
+        },
+        {
+          "question": "三個電導度門檻的回差如何套用（例如鹼洗達 45 mS/cm 後低於 42 mS/cm 才判定不合格；沖洗低於 2 mS/cm 後高於 2.5 mS/cm 才取消合格）？",
+          "id": "Q61"
+        },
+        {
+          "question": "階段切換時關閉所有液閥需維持幾秒？此期間泵是否停止、排放閥保持開或關？是否需要先排空管路中的酸鹼液？",
+          "id": "Q62"
+        },
+        {
+          "question": "目前沒有回流分向閥，鹼洗／酸洗循環液與沖洗排放液在管路上如何分流？循環液最後如何回收或排掉？",
+          "id": "Q63"
+        },
+        {
+          "question": "按停止按鈕（非故障）後是否需要復歸才能再啟動？此時燈號顯示黃燈或紅燈？故障條件仍存在時按復歸，是否僅消音而保持紅燈？",
+          "id": "Q64"
+        },
+        {
+          "question": "C_CycleCount 是否需斷電保持？由誰、以何方式清零？",
+          "id": "Q65"
+        },
+        {
+          "question": "停電復電後是否比照故障處理（進入 ALARM、復歸後回 IDLE），還是直接回 IDLE？",
+          "id": "Q66"
+        },
+        {
+          "question": "安全繼電器實際切斷哪些輸出迴路（泵接觸器、氣動閥電源或氣源、蒸氣閥）？急停解除後安全繼電器如何復歸？",
+          "id": "Q67"
+        },
+        {
+          "id": "Q68",
+          "question": "互鎖「清水閥不得與鹼液閥或酸液閥同時開啟」:NOT (Q_WaterValve AND (Q_CausticValve OR Q_AcidValve)) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "清水閥不得與鹼液閥或酸液閥同時開啟"
+          }
+        },
+        {
+          "id": "Q69",
+          "question": "互鎖「鹼液或酸液循環時排放閥須關閉」:NOT (Q_DrainValve AND (Q_CausticValve OR Q_AcidValve)) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "鹼液或酸液循環時排放閥須關閉"
+          }
+        },
+        {
+          "id": "Q70",
+          "question": "互鎖「急停未正常時排放閥歸零」:I_EStopOk OR NOT Q_DrainValve 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "急停未正常時排放閥歸零"
+          }
+        }
+      ]
+    },
+    {
+      "name": "PumpSet",
+      "description": "供液泵與回流泵控制：接觸器直接啟停，依主順序需求動作，並提供低液位、流量與急停保護。",
+      "functions": [
+        "依清洗階段需求以接觸器啟停離心供液泵與回流抽水泵",
+        "液體階段供液泵啟動後，依 RETURN_PUMP_START_DELAY 啟動回流泵",
+        "空氣吹掃階段回流泵協助排空",
+        "正常停泵時回流泵依 RETURN_PUMP_STOP_DELAY 延續抽回；停止、急停或故障時兩泵歸零",
+        "主清洗儲槽組低液位時停止供液泵與加熱並報警",
+        "於預沖洗、鹼洗、酸洗與最終沖洗監控供液總管流量：啟泵後逾時未建立或運轉中喪失超過延遲即停泵報故障",
+        "向主順序回報泵故障"
+      ],
+      "io": [
+        {
+          "name": "I_TankLevelOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "主清洗儲槽組低液位保護開關",
+          "contact": "NC",
+          "source": "user",
+          "active": "液位正常",
+          "address": "%I0.4"
+        },
+        {
+          "name": "I_FlowOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "供液總管流量確認開關",
+          "contact": "NO",
+          "source": "doc",
+          "active": "流量已確認",
+          "address": "%I0.5"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "急停安全迴路狀態",
+          "contact": "NC",
+          "source": "doc",
+          "active": "急停迴路正常",
+          "address": "%I0.3"
+        },
+        {
+          "name": "Q_SupplyPump",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "離心供液泵（接觸器）",
+          "address": "%Q1.1"
+        },
+        {
+          "name": "Q_ReturnPump",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "回流抽水泵（接觸器）",
+          "address": "%Q8.0"
+        }
+      ],
+      "setpoints": [],
+      "timeouts": [
+        {
+          "name": "FLOW_ESTABLISH_TIMEOUT",
+          "seconds": 5,
+          "source": "user",
+          "comment": "啟泵後流量建立逾時"
+        },
+        {
+          "name": "FLOW_LOSS_DELAY",
+          "seconds": 3,
+          "source": "user",
+          "comment": "運轉中流量喪失的故障確認延遲"
+        },
+        {
+          "name": "RETURN_PUMP_START_DELAY",
+          "seconds": 1,
+          "source": "user",
+          "comment": "供液泵啟動後，回流泵啟動延遲"
+        },
+        {
+          "name": "RETURN_PUMP_STOP_DELAY",
+          "seconds": 2,
+          "source": "user",
+          "comment": "供液泵停止後，回流泵延續抽回時間"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "泵啟動",
+          "steps": [
+            "確認急停、液位與閥路條件成立",
+            "啟動供液泵",
+            "經 RETURN_PUMP_START_DELAY 後啟動回流泵",
+            "需監控流量的階段，在 FLOW_ESTABLISH_TIMEOUT 內確認 I_FlowOk，否則停泵並報故障"
+          ]
+        },
+        {
+          "name": "泵正常停止",
+          "steps": [
+            "停止加熱",
+            "停止供液泵",
+            "回流泵延續 RETURN_PUMP_STOP_DELAY 抽回後停止"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "低液位時禁止供液泵運轉",
+          "expr": "I_TankLevelOk OR NOT Q_SupplyPump",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "急停未正常時禁止泵運轉",
+          "expr": "I_EStopOk OR NOT (Q_SupplyPump OR Q_ReturnPump)",
+          "source": "user",
+          "quote": "確認"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "急停停泵",
+          "description": "急停時停止供液泵與回流泵；由認證安全繼電器實作",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_EStopOk",
+            "Q_SupplyPump",
+            "Q_ReturnPump"
+          ]
+        },
+        {
+          "name": "低液位保護",
+          "description": "防止供液泵乾轉；主控 PLC 功能層備援",
+          "responsibility": "plc_backup",
+          "io": [
+            "I_TankLevelOk",
+            "Q_SupplyPump"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "I_TankLevelOk 監控哪一個槽？清水、鹼液、酸液三槽是否各需獨立液位開關？空氣吹掃或排空時，低液位是否影響回流泵？",
+          "id": "Q31",
+          "answer": "I_TankLevelOk 監控主清洗儲槽組低液位（NC，正常=TRUE）；低液位時停止供液泵與加熱。"
+        },
+        {
+          "question": "兩台泵由接觸器、軟啟動器或變頻器驅動？是否有運轉回授、過載／故障接點需要接入 PLC？",
+          "id": "Q32",
+          "answer": "接觸器直接啟停，由 PLC 輸出 Q_SupplyPump / Q_ReturnPump 控制。"
+        },
+        {
+          "question": "流量開關安裝於供液或回流管路？清水、鹼液、酸液與吹掃階段中，哪些需要監控流量？",
+          "id": "Q33",
+          "answer": "流量開關 I_FlowOk 安裝於供液總管路，預沖洗、鹼洗、酸洗、終沖階段監控流量。"
+        },
+        {
+          "question": "回流泵是否有乾轉風險？是否需要回流液位或壓力偵測來控制啟停？",
+          "id": "Q34",
+          "answer": "回流泵於液體階段隨供液泵同步啟動，吹掃階段協助排空。"
+        },
+        {
+          "id": "Q35",
+          "question": "逾時 FLOW_ESTABLISH_TIMEOUT(啟泵後流量建立逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "FLOW_ESTABLISH_TIMEOUT"
+          },
+          "answer": "5"
+        },
+        {
+          "id": "Q36",
+          "question": "逾時 FLOW_LOSS_DELAY(運轉中流量喪失的故障確認延遲)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "FLOW_LOSS_DELAY"
+          },
+          "answer": "3"
+        },
+        {
+          "id": "Q37",
+          "question": "逾時 RETURN_PUMP_START_DELAY(供液泵啟動後，回流泵啟動延遲)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "RETURN_PUMP_START_DELAY"
+          },
+          "answer": "1"
+        },
+        {
+          "id": "Q38",
+          "question": "逾時 RETURN_PUMP_STOP_DELAY(供液泵停止後，回流泵延續抽回時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "RETURN_PUMP_STOP_DELAY"
+          },
+          "answer": "2"
+        },
+        {
+          "id": "Q39",
+          "question": "互鎖「低液位時禁止供液泵運轉」:I_TankLevelOk OR NOT Q_SupplyPump 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "低液位時禁止供液泵運轉"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q40",
+          "question": "互鎖「急停未正常時禁止泵運轉」:I_EStopOk OR NOT (Q_SupplyPump OR Q_ReturnPump) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "急停未正常時禁止泵運轉"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q41",
+          "question": "安全功能「急停停泵」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "急停停泵"
+          },
+          "answer": "safety_relay"
+        },
+        {
+          "id": "Q42",
+          "question": "安全功能「低液位保護」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "低液位保護"
+          },
+          "answer": "plc_backup"
+        },
+        {
+          "question": "中間沖洗 INTER_RINSE 未列入流量監控階段，是刻意排除還是遺漏？",
+          "id": "Q71"
+        },
+        {
+          "question": "空氣吹掃階段供液泵是否運轉（乾轉風險）？若不運轉，回流泵的啟停時點與運轉時間為何？",
+          "id": "Q72"
+        },
+        {
+          "question": "兩台接觸器的過載／故障接點與運轉回授是否需接入 PLC？若不接入，過載保護由何者處理？",
+          "id": "Q73"
+        }
+      ]
+    },
+    {
+      "name": "CausticHeater",
+      "description": "鹼洗供液溫度控制：鹼洗加熱槽蒸氣盤管加熱，以蒸氣加熱閥做回差開關控制，並提供超溫、流量與液位保護。",
+      "functions": [
+        "僅鹼洗階段依供液溫度、CAUSTIC_TEMP_SP 與回差開關控制蒸氣加熱閥",
+        "其餘階段關閉蒸氣加熱閥",
+        "監控升溫逾時",
+        "超溫或溫度訊號斷線（4-20 mA 對應 0-100 °C）時立即停加熱並報警",
+        "無流量或低液位時關閉加熱閥",
+        "主 PLC 執行超溫停機備援；現場另設獨立安全溫控開關"
+      ],
+      "io": [
+        {
+          "name": "AI_SupplyTempC",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "供液溫度，4-20 mA 對應 0-100 °C",
+          "address": "%IW114"
+        },
+        {
+          "name": "I_FlowOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "供液總管流量確認開關",
+          "contact": "NO",
+          "source": "doc",
+          "active": "流量已確認",
+          "address": "%I0.5"
+        },
+        {
+          "name": "I_TankLevelOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "主清洗儲槽組低液位保護開關",
+          "contact": "NC",
+          "source": "user",
+          "active": "液位正常",
+          "address": "%I0.4"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "急停安全迴路狀態",
+          "contact": "NC",
+          "source": "doc",
+          "active": "急停迴路正常",
+          "address": "%I0.3"
+        },
+        {
+          "name": "Q_SupplyPump",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "離心供液泵（本單元僅讀取狀態）",
+          "address": "%Q1.1"
+        },
+        {
+          "name": "Q_HeatValve",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "蒸氣加熱閥（開關式）",
+          "address": "%Q8.1"
+        }
+      ],
+      "setpoints": [
+        {
+          "name": "CAUSTIC_TEMP_SP",
+          "value": 75,
+          "source": "user",
+          "unit": "°C",
+          "comment": "鹼洗溫度設定值與控制回差",
+          "hysteresis": 2
+        },
+        {
+          "name": "SUPPLY_TEMP_HIGH_LIMIT",
+          "value": 90,
+          "source": "user",
+          "unit": "°C",
+          "comment": "供液超溫跳脫上限",
+          "hysteresis": 2
+        }
+      ],
+      "timeouts": [
+        {
+          "name": "HEAT_UP_TIMEOUT",
+          "seconds": 30,
+          "source": "user",
+          "comment": "鹼洗升溫逾時"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "加熱啟動與停止",
+          "steps": [
+            "收到鹼洗加熱需求後，確認供液泵運轉、流量、液位、急停與溫度訊號正常",
+            "依 CAUSTIC_TEMP_SP 與回差開關蒸氣加熱閥",
+            "超過 HEAT_UP_TIMEOUT 仍未達溫時報警",
+            "鹼洗結束、停止或任一保護條件不成立時，關閉蒸氣加熱閥"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "供液泵未運轉時禁止加熱",
+          "expr": "Q_SupplyPump OR NOT Q_HeatValve",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "無流量時禁止加熱",
+          "expr": "I_FlowOk OR NOT Q_HeatValve",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "低液位時禁止加熱",
+          "expr": "I_TankLevelOk OR NOT Q_HeatValve",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "超溫時禁止加熱",
+          "expr": "NOT (Q_HeatValve AND (AI_SupplyTempC >= SUPPLY_TEMP_HIGH_LIMIT))",
+          "source": "user",
+          "quote": "確認"
+        },
+        {
+          "name": "急停未正常時禁止加熱",
+          "expr": "I_EStopOk OR NOT Q_HeatValve",
+          "source": "user",
+          "quote": "確認"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "超溫保護",
+          "description": "防止蒸氣加熱失控造成人員燙傷與設備損壞；主控 PLC 功能層備援，現場另設獨立安全溫控開關",
+          "responsibility": "plc_backup",
+          "io": [
+            "AI_SupplyTempC",
+            "Q_HeatValve"
+          ]
+        },
+        {
+          "name": "急停切斷加熱",
+          "description": "急停時切斷蒸氣加熱；由認證安全繼電器實作",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_EStopOk",
+            "Q_HeatValve"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "加熱是在鹼液槽內，還是在供液管路的熱交換器？溫度計位置能否代表實際清洗溫度？是否另需回流溫度計確認全迴路達溫？",
+          "id": "Q43",
+          "answer": "加熱位於鹼洗加熱槽蒸氣盤管，使用單一供液溫度計 AI_SupplyTempC。"
+        },
+        {
+          "question": "是否設置獨立於主 PLC 的超溫限制器及安全切斷閥？",
+          "id": "Q44",
+          "answer": "主 PLC 執行超溫停機備援，現場另設獨立安全溫控開關。"
+        },
+        {
+          "question": "溫度計訊號型式為何？斷線、超量程時的判定與復歸方式為何？",
+          "id": "Q45",
+          "answer": "4-20mA 對應 0-100°C，斷線或超溫立即停加熱並報警。"
+        },
+        {
+          "question": "酸洗或沖洗階段是否也需要加熱？",
+          "id": "Q46",
+          "answer": "僅鹼洗階段加熱，其餘階段不開啟 Q_HeatValve。"
+        },
+        {
+          "question": "蒸氣加熱閥維持開關式回差控制即可，還是需要比例閥與 PID 控制？",
+          "id": "Q47",
+          "answer": "蒸氣加熱閥 Q_HeatValve 採用開關式回差控制即可。"
+        },
+        {
+          "id": "Q48",
+          "question": "設定值 CAUSTIC_TEMP_SP(鹼洗溫度設定值與控制回差)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "CAUSTIC_TEMP_SP"
+          },
+          "answer": "75 °C (回差 = 2 °C)"
+        },
+        {
+          "id": "Q49",
+          "question": "設定值 SUPPLY_TEMP_HIGH_LIMIT(供液超溫跳脫上限)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "SUPPLY_TEMP_HIGH_LIMIT"
+          },
+          "answer": "90 °C (回差 = 2 °C)"
+        },
+        {
+          "id": "Q50",
+          "question": "逾時 HEAT_UP_TIMEOUT(鹼洗升溫逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "HEAT_UP_TIMEOUT"
+          },
+          "answer": "30"
+        },
+        {
+          "id": "Q51",
+          "question": "互鎖「供液泵未運轉時禁止加熱」:Q_SupplyPump OR NOT Q_HeatValve 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "供液泵未運轉時禁止加熱"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q52",
+          "question": "互鎖「無流量時禁止加熱」:I_FlowOk OR NOT Q_HeatValve 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "無流量時禁止加熱"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q53",
+          "question": "互鎖「低液位時禁止加熱」:I_TankLevelOk OR NOT Q_HeatValve 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "低液位時禁止加熱"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q54",
+          "question": "互鎖「超溫時禁止加熱」:NOT (Q_HeatValve AND (AI_SupplyTempC >= SUPPLY_TEMP_HIGH_LIMIT)) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "超溫時禁止加熱"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q55",
+          "question": "互鎖「急停未正常時禁止加熱」:I_EStopOk OR NOT Q_HeatValve 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "急停未正常時禁止加熱"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q56",
+          "question": "安全功能「超溫保護」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "超溫保護"
+          },
+          "answer": "plc_backup"
+        },
+        {
+          "id": "Q57",
+          "question": "安全功能「急停切斷加熱」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "急停切斷加熱"
+          },
+          "answer": "safety_relay"
+        },
+        {
+          "question": "蒸氣加熱閥是否也是氣動常閉型（失電失氣自動關閉）？",
+          "id": "Q74"
+        },
+        {
+          "question": "獨立安全溫控開關的動作溫度為何？是否直接硬接線切斷蒸氣閥（或另設安全切斷閥）？是否需將其接點接入 PLC 顯示警報？",
+          "id": "Q75"
+        },
+        {
+          "question": "75 °C 回差 2 °C 的開關點為何（例如 ≤73 °C 開、≥75 °C 關）？鹼洗達溫合格以哪一個溫度判定？",
+          "id": "Q76"
+        },
+        {
+          "question": "超溫或溫度訊號異常時，除停加熱與報警外，整個清洗週期是否也進入 ALARM 停泵關閥？溫度訊號超量程如何判定？",
+          "id": "Q77"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "scope": "控制系統(製程設計、設備選型與計算、預算、工期、法規許可不在範圍內)",
+    "external_inputs": [
+      "清洗製程配方：各階段的介質、濃度、溫度、流量、接觸時間與合格判定標準（由製程／品保工程師提供）",
+      "清洗確效 (Cleaning Validation) 要求與允收準則",
+      "P&ID、閥位與管路配置，包含各階段的供液來源、回流去向與排放路徑",
+      "泵、蒸氣閥、熱交換器、儲槽與管路的選型及尺寸計算",
+      "蒸氣系統的壓力安全裝置與機械式超溫保護設計",
+      "酸、鹼化學品的相容性、SDS、防洩漏措施與廢液中和／排放許可",
+      "壓縮空氣品質等級與吹掃壓力",
+      "電控盤、動力迴路（馬達保護、變頻器或接觸器）與急停安全迴路的電氣設計及風險評估",
+      "適用的食品／製藥法規與電子紀錄要求（例如 GMP、21 CFR Part 11）"
+    ],
+    "io_estimate": {
+      "DI": 6,
+      "DQ": 12,
+      "AI": 2,
+      "AQ": 0
+    },
+    "spare_percent": 20,
+    "io_with_spare": {
+      "DI": 8,
+      "DQ": 15,
+      "AI": 3,
+      "AQ": 0
+    },
+    "rack": {
+      "name": "CIP 原位清洗撬裝工作站 控制系統建議機架(E15 規劃,待確認)",
+      "catalog": "s7_1200",
+      "cpu": "CPU 1214C DC/DC/DC",
+      "slots": {
+        "2": {
+          "model": "SM 1222 DQ16"
+        },
+        "3": {
+          "model": "SM 1231 AI4",
+          "analog": {
+            "AI.0": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.1": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.2": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.3": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            }
+          }
+        }
+      }
+    },
+    "rack_totals": {
+      "DI": 14,
+      "DQ": 26,
+      "AI": 6,
+      "AQ": 0
+    },
+    "rack_notes": []
+  },
+  "draft": {
+    "provider": "anthropic",
+    "model": "claude-sonnet-5-6",
+    "round": 2,
+    "reverted": [
+      {
+        "unit": "CipSequence",
+        "item": "io I_StopOk",
+        "field": "極性",
+        "llm_value": "safety=none",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "CipSequence",
+        "item": "io I_EStopOk",
+        "field": "極性",
+        "llm_value": "safety=hardwired",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "CipSequence",
+        "item": "timeout AIR_PURGE_TIME",
+        "field": "seconds",
+        "llm_value": 8,
+        "reason": "數值沒有引用需求原文或回答(quote),或引文中沒有這個數值,改回 TBD"
+      },
+      {
+        "unit": "PumpSet",
+        "item": "io I_TankLevelOk",
+        "field": "極性",
+        "llm_value": "safety=backup",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "PumpSet",
+        "item": "io I_EStopOk",
+        "field": "極性",
+        "llm_value": "safety=hardwired",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "PumpSet",
+        "item": "timeout FLOW_ESTABLISH_TIMEOUT",
+        "field": "seconds",
+        "llm_value": 5,
+        "reason": "數值沒有引用需求原文或回答(quote),或引文中沒有這個數值,改回 TBD"
+      },
+      {
+        "unit": "PumpSet",
+        "item": "timeout FLOW_LOSS_DELAY",
+        "field": "seconds",
+        "llm_value": 3,
+        "reason": "數值沒有引用需求原文或回答(quote),或引文中沒有這個數值,改回 TBD"
+      },
+      {
+        "unit": "PumpSet",
+        "item": "timeout RETURN_PUMP_START_DELAY",
+        "field": "seconds",
+        "llm_value": 1,
+        "reason": "數值沒有引用需求原文或回答(quote),或引文中沒有這個數值,改回 TBD"
+      },
+      {
+        "unit": "PumpSet",
+        "item": "timeout RETURN_PUMP_STOP_DELAY",
+        "field": "seconds",
+        "llm_value": 2,
+        "reason": "數值沒有引用需求原文或回答(quote),或引文中沒有這個數值,改回 TBD"
+      },
+      {
+        "unit": "CausticHeater",
+        "item": "io AI_SupplyTempC",
+        "field": "極性",
+        "llm_value": "safety=backup",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "CausticHeater",
+        "item": "io I_TankLevelOk",
+        "field": "極性",
+        "llm_value": "safety=backup",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      },
+      {
+        "unit": "CausticHeater",
+        "item": "io I_EStopOk",
+        "field": "極性",
+        "llm_value": "safety=hardwired",
+        "reason": "極性 / 安全等級沒有引用需求原文或回答(quote),或引文沒有寫到這一點,改回 TBD"
+      }
+    ],
+    "applied": [
+      "Q12: CAUSTIC_COND_LIMIT = 45",
+      "Q12: CAUSTIC_COND_LIMIT 回差 = 3",
+      "Q13: ACID_COND_LIMIT = 25",
+      "Q13: ACID_COND_LIMIT 回差 = 2",
+      "Q14: RINSE_COND_LIMIT = 2",
+      "Q14: RINSE_COND_LIMIT 回差 = 0.5",
+      "Q15: PRE_RINSE_TIME = 10 s",
+      "Q16: PRE_RINSE_TIMEOUT = 25 s",
+      "Q17: CAUSTIC_WASH_TIME = 20 s",
+      "Q18: CAUSTIC_WASH_TIMEOUT = 45 s",
+      "Q19: INTER_RINSE_TIME = 10 s",
+      "Q20: INTER_RINSE_TIMEOUT = 25 s",
+      "Q21: ACID_WASH_TIME = 15 s",
+      "Q22: ACID_WASH_TIMEOUT = 35 s",
+      "Q23: FINAL_RINSE_TIME = 10 s",
+      "Q24: FINAL_RINSE_TIMEOUT = 25 s",
+      "Q25: AIR_PURGE_TIME = 8 s",
+      "Q26: AIR_PURGE_TIMEOUT = 20 s",
+      "Q27: 互鎖 鹼液閥與酸液閥不得同時開啟 已確認",
+      "Q28: 互鎖 空氣吹掃時不得開啟液體供應閥 已確認",
+      "Q29: 互鎖 急停未正常時不得開啟供液與吹掃閥 已確認",
+      "Q30: 急停 responsibility = safety_relay",
+      "Q35: FLOW_ESTABLISH_TIMEOUT = 5 s",
+      "Q36: FLOW_LOSS_DELAY = 3 s",
+      "Q37: RETURN_PUMP_START_DELAY = 1 s",
+      "Q38: RETURN_PUMP_STOP_DELAY = 2 s",
+      "Q39: 互鎖 低液位時禁止供液泵運轉 已確認",
+      "Q40: 互鎖 急停未正常時禁止泵運轉 已確認",
+      "Q41: 急停停泵 responsibility = safety_relay",
+      "Q42: 低液位保護 responsibility = plc_backup",
+      "Q48: CAUSTIC_TEMP_SP = 75",
+      "Q48: CAUSTIC_TEMP_SP 回差 = 2",
+      "Q49: SUPPLY_TEMP_HIGH_LIMIT = 90",
+      "Q49: SUPPLY_TEMP_HIGH_LIMIT 回差 = 2",
+      "Q50: HEAT_UP_TIMEOUT = 30 s",
+      "Q51: 互鎖 供液泵未運轉時禁止加熱 已確認",
+      "Q52: 互鎖 無流量時禁止加熱 已確認",
+      "Q53: 互鎖 低液位時禁止加熱 已確認",
+      "Q54: 互鎖 超溫時禁止加熱 已確認",
+      "Q55: 互鎖 急停未正常時禁止加熱 已確認",
+      "Q56: 超溫保護 responsibility = plc_backup",
+      "Q57: 急停切斷加熱 responsibility = safety_relay"
+    ]
+  },
+  "signoff": {
+    "by": "林工程師 (CIP Spec Lead)",
+    "date": "2026-12-27",
+    "hash": "2b2ba603547b4a25"
+  }
+}

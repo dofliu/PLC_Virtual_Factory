@@ -69,6 +69,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
   const running = state?.sim.running ?? false;
   const speed = state?.sim.speed_scale ?? 1.0;
+  const recScale = Math.round(state?.custom_meta?.recommended_time_scale ?? 1);
+  const speedChoices = Array.from(
+    new Set(recScale > 2 ? [0.5, 1, 2, recScale] : [0.5, 1, 2, 5])
+  ).sort((a, b) => a - b);
 
   return (
     <header className="studio-header">
@@ -143,11 +147,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <IconReset size={13} />
           </button>
           <div className="t-sep" />
-          {[0.5, 1, 2].map((s) => (
+          {speedChoices.map((s) => (
             <button
               key={s}
               className={`t-rate ${Math.abs(speed - s) < 0.05 ? 'active' : ''}`}
               onClick={() => onSim('speed', { speed_scale: s })}
+              title={recScale > 1 && s === recScale ? `規格建議時間縮放 ${s}x（保留原 ST 常數）` : `模擬倍率 ${s}x`}
             >
               {s}x
             </button>

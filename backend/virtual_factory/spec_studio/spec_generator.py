@@ -36,7 +36,7 @@ class _SpecDraftLLMBridge:
         model: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
-        max_tokens: int = 8192,
+        max_tokens: int = 24576,
         temperature: float = 0.15,
     ) -> None:
         self.name = provider
@@ -56,20 +56,39 @@ class _SpecDraftLLMBridge:
             self.elapsed_s = 0.01
             return "```json\n" + json.dumps(sd.mock_draft_reply(), ensure_ascii=False, indent=2) + "\n```"
 
-        resp = call_llm(
-            provider=self.name,
-            model=self.model or None,
-            system_prompt=system,
-            user_prompt=user,
-            api_key=self._api_key,
-            base_url=self._base_url,
-            max_tokens=self._max_tokens,
-            temperature=self._temperature,
-        )
-        self.name = resp.provider
-        self.model = resp.model
-        self.elapsed_s += resp.elapsed_s
-        return resp.text
+        prompt = user
+        last_text = ""
+        for attempt in range(2):
+            resp = call_llm(
+                provider=self.name,
+                model=self.model or None,
+                system_prompt=system,
+                user_prompt=prompt,
+                api_key=self._api_key,
+                base_url=self._base_url,
+                max_tokens=self._max_tokens,
+                temperature=self._temperature,
+            )
+            self.name = resp.provider
+            self.model = resp.model
+            self.elapsed_s += resp.elapsed_s
+            last_text = resp.text
+            try:
+                parsed = _extract_json(last_text)
+                if isinstance(parsed, dict) and isinstance(parsed.get("units"), list) and parsed["units"]:
+                    return last_text
+                err_msg = "JSON 缺少非空的 units 清單"
+            except Exception as exc:
+                err_msg = str(exc)
+            if attempt == 0:
+                prompt = (
+                    f"{user}\n\n"
+                    f"【重要修正】前一次輸出的 JSON 解析失敗（{err_msg}）。"
+                    "請務必遵守以下要求後重新輸出完整合法的 ```json 區塊：\n"
+                    "1. 字串內容中不可出現未跳脫的英文雙引號 \"，請改用全形「」或以 \\\" 跳脫。\n"
+                    "2. 確保所有逗號與大括號/中括號成對閉合，勿在中途截斷。"
+                )
+        return last_text
 
 
 _DRAFT_SPEC_SYSTEM = """你是資深工業自動化系統架構師，負責將「客戶建廠/產線需求」轉換為結構化的控制規格草稿（`spec_version: 1` JSON）。
@@ -152,7 +171,7 @@ _ST_FROM_SPEC_SYSTEM = """你是資深 Siemens S7-1200 / IEC 61131-3 ST 工程�
 
 強制規則：
 1. 只輸出一個 ```st ... ``` 程式碼區塊，必須包含 `PROGRAM <UnitName> ... END_PROGRAM`。
-2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單：`direction=IN`（包含 `%IW` 類比輸入）一律宣告於 `VAR_INPUT`，`direction=OUT` 一律宣告於 `VAR_OUTPUT`，不可降格為區域 `VAR`。
+2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單：`direction=IN`（包含 `%IW` 類比輸入）一律宣告於 `VAR_INPUT`，`direction=OUT` 一律宣告於 `VAR_OUTPUT`，不可降格為區域 `VAR`。若規格中某點位型別為 `REAL`（32-bit）而機架配置為 16-bit `%IW`/`%QW` 位址，請保留 `REAL` 型別於 `VAR_INPUT`/`VAR_OUTPUT` 並**省略 `AT %IW`/`AT %QW`**（不可寫 `REAL AT %IW112`）。
 3. **所有 setpoints / timeouts** 必須宣告為 `VAR CONSTANT` 並使用規格確切數值（若標為 TBD，使用保守安全預設值並於註解註記 `(* TBD *)`）。
 4. **接點極性絕對不可寫反**：NC 接點（如 `I_EStopOk`, `I_StopOk`, `overflow_ok`）為 `FALSE` 時代表觸發/斷線/停機；運轉自保持條件寫 `AND I_EStopOk`，停止分支寫 `IF NOT I_EStopOk THEN ...`。
 5. 每個獨立延時步驟必須使用獨立的 `TON` 實例，且**所有 `TON` / `CTU` / `R_TRIG` 呼叫必須放在 `IF`/`CASE` 分支之外**（確保每掃描週期都被執行，避免 `safety:` 警告）。

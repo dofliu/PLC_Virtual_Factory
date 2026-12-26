@@ -105,6 +105,8 @@ class DynamicCustomScene(BaseScene):
             "hud_metrics": self.manifest.get("hud_metrics", []),
             "quick_actions": self.manifest.get("quick_actions", []),
             "device_bindings": self.manifest.get("device_bindings", []),
+            "recommended_time_scale": float(self.manifest.get("recommended_time_scale") or 1.0),
+            "estimated_cycle_s": float(self.manifest.get("estimated_cycle_s") or 0.0),
         }
 
     def default_rack_config(self) -> dict[str, Any] | None:

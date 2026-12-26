@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import mimetypes
 import re
 import time
@@ -98,7 +99,7 @@ class ResetRequest(BaseModel):
 
 
 class SpeedRequest(BaseModel):
-    speed_scale: float = Field(default=1.0, ge=0.1, le=4.0)
+    speed_scale: float = Field(default=1.0, ge=0.1, le=20.0)
 
 
 class OperatorActionRequest(BaseModel):
@@ -357,7 +358,12 @@ def create_app(
                     acc += elapsed
                     steps = int(acc // dt_real)
                     if steps > 0:
-                        steps = min(steps, 5)
+                        max_steps = (
+                            5
+                            if runner.adapter.mode == "modbus_hil"
+                            else max(5, min(25, math.ceil(runner.speed_scale * 1.5)))
+                        )
+                        steps = min(steps, max_steps)
                         acc -= steps * dt_real
                         state = runner.tick(steps)
                         await hub.broadcast_json({"type": "state", "data": state.model_dump()})

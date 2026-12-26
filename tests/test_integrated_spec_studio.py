@@ -187,3 +187,87 @@ def test_dynamic_scene_telemetry_and_stage1b_start_pb_guard() -> None:
     }
     _, errs = _verify_stage1(simple_st, bad_wmap, "wash_mini")
     assert any("panel.start_pb" in e for e in errs)
+
+
+def test_spec_time_scale_coordinator_and_real_word_addr_prompt() -> None:
+    from virtual_factory.engine.sim_runner import SimulationRunner
+    from virtual_factory.scenes import create_scene
+    from virtual_factory.spec_studio.spec_service import (
+        compute_spec_time_scale,
+        spec_to_prompt_block,
+        validate_spec,
+    )
+
+    spec = {
+        "spec_version": 1,
+        "project": "CIP Skid",
+        "units": [
+            {
+                "name": "CipSequence",
+                "io": [
+                    {"name": "I_StartPB", "type": "BOOL", "direction": "IN", "address": "%I0.0", "contact": "NO", "active": "start"},
+                    {"name": "AI_Cond", "type": "REAL", "direction": "IN", "address": "%IW112", "comment": "Conductivity"},
+                ],
+                "setpoints": [],
+                "timeouts": [
+                    {"name": "PRE_RINSE_TIME", "seconds": 10, "source": "user", "comment": "預沖洗時間"},
+                    {"name": "CAUSTIC_WASH_TIME", "seconds": 20, "source": "user", "comment": "鹼洗時間"},
+                    {"name": "CAUSTIC_WASH_TIMEOUT", "seconds": 45, "source": "user", "comment": "鹼洗逾時"},
+                ],
+                "sequences": [{"name": "Run", "steps": ["PreRinse", "Caustic"]}],
+                "interlocks": [],
+                "safety_functions": [],
+                "open_questions": [],
+            }
+        ],
+    }
+
+    ts = compute_spec_time_scale(spec)
+    assert ts["estimated_cycle_s"] == 30.0
+    assert ts["time_scale"] == 5.0
+
+    val = validate_spec(spec)
+    assert val["time_scale_plan"]["time_scale"] == 5.0
+
+    prompt_blk = spec_to_prompt_block(spec)
+    assert "AT %I0.0" in prompt_blk
+    assert "AT %IW112" not in prompt_blk
+    assert "omit AT clause" in prompt_blk
+
+    # ST fallback estimator
+    st_sample = (
+        "VAR CONSTANT\n"
+        "  T_STEP1 : TIME := T#15s;\n"
+        "  T_STEP2 : TIME := T#20s;\n"
+        "  T_TIMEOUT : TIME := T#60s;\n"
+        "END_VAR\n"
+    )
+    ts_st = compute_spec_time_scale(None, st_sample)
+    assert ts_st["estimated_cycle_s"] == 35.0
+    assert ts_st["time_scale"] == 5.0
+
+    runner = SimulationRunner(scene=create_scene("conveyor_sorting"))
+    try:
+        runner.set_speed_scale(12.0)
+        assert runner.speed_scale == 12.0
+    finally:
+        runner.close()
+
+
+def test_spec_draft_bridge_retries_malformed_json(monkeypatch) -> None:
+    from virtual_factory.ai_builder.llm_client import LLMResponse
+    from virtual_factory.spec_studio import spec_generator as sg
+
+    calls = {"n": 0}
+
+    def fake_call_llm(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return LLMResponse(provider="anthropic", model="mock", text='```json\n{"units": [{"name": "bad"\n```', elapsed_s=0.1)
+        return LLMResponse(provider="anthropic", model="mock", text='```json\n{"units": [{"name": "OkUnit"}]}\n```', elapsed_s=0.1)
+
+    monkeypatch.setattr(sg, "call_llm", fake_call_llm)
+    bridge = sg._SpecDraftLLMBridge(provider="anthropic", model="mock")
+    out = bridge.complete("sys", "usr")
+    assert calls["n"] == 2
+    assert "OkUnit" in out

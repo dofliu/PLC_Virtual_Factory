@@ -1,0 +1,206 @@
+{
+  "scene_id": "cip_cleaning_skid_station",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕 (常閉)"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "復歸/消音按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停迴路正常 (常閉)"
+    },
+    {
+      "plc_tag": "I_TankLevelOk",
+      "plant_signal": "sensor.tank_level_ok",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "槽體液位正常"
+    },
+    {
+      "plc_tag": "I_FlowOk",
+      "plant_signal": "sensor.supply_flow_ok",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "供液流量確認"
+    },
+    {
+      "plc_tag": "AI_ConductivityMS",
+      "plant_signal": "sensor.conductivity_ms",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW112",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "電導度 0-100 mS/cm"
+    },
+    {
+      "plc_tag": "AI_SupplyTempC",
+      "plant_signal": "sensor.supply_temp_c",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW114",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "供液溫度 0-100 °C"
+    },
+    {
+      "plc_tag": "Q_WaterValve",
+      "plant_signal": "actuator.water_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "清水氣動切斷閥"
+    },
+    {
+      "plc_tag": "Q_CausticValve",
+      "plant_signal": "actuator.caustic_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "鹼液氣動切斷閥"
+    },
+    {
+      "plc_tag": "Q_AcidValve",
+      "plant_signal": "actuator.acid_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "酸液氣動切斷閥"
+    },
+    {
+      "plc_tag": "Q_DrainValve",
+      "plant_signal": "actuator.drain_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "排放氣動切斷閥"
+    },
+    {
+      "plc_tag": "Q_AirPurgeValve",
+      "plant_signal": "actuator.air_purge_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "空氣吹掃氣動切斷閥"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔紅燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔綠燈"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報蜂鳴器"
+    },
+    {
+      "plc_tag": "Q_SupplyPump",
+      "plant_signal": "actuator.supply_pump",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "離心供液泵"
+    },
+    {
+      "plc_tag": "Q_ReturnPump",
+      "plant_signal": "actuator.return_pump",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "回流泵"
+    },
+    {
+      "plc_tag": "Q_HeatValve",
+      "plant_signal": "actuator.heat_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q8.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "蒸氣加熱閥"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 from .spec_service import (
     apply_spec_header,
     check_st_against_spec,
+    compute_spec_time_scale,
     export_st_bundle,
     list_spec_examples,
     load_spec_example,
@@ -24,6 +25,7 @@ from .spec_generator import (
 __all__ = [
     "apply_spec_header",
     "check_st_against_spec",
+    "compute_spec_time_scale",
     "draft_spec_from_requirement",
     "export_st_bundle",
     "generate_st_from_spec",

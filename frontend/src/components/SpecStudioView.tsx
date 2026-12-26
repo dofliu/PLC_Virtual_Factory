@@ -154,6 +154,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
   const [rackSuggestion, setRackSuggestion] = useState<RackSuggestion | null>(null);
   const [revertedItems, setRevertedItems] = useState<Array<{ unit?: string; item?: string; field?: string; llm_value?: unknown; reason?: string }>>([]);
   const [specPlan, setSpecPlan] = useState<{ external_inputs?: string[]; rack_notes?: string[] } | null>(null);
+  const [timeScalePlan, setTimeScalePlan] = useState<{ time_scale: number; estimated_cycle_s: number; reason: string } | null>(null);
   const [programIssues, setProgramIssues] = useState<SpecIssue[]>([]);
   const [programOk, setProgramOk] = useState<boolean | null>(null);
 
@@ -275,6 +276,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
     setRackSuggestion(d.recommended_rack ?? null);
     setRevertedItems(Array.isArray(d.reverted) ? d.reverted : []);
     setSpecPlan(d.plan ?? d.spec?.plan ?? null);
+    setTimeScalePlan(d.time_scale_plan ?? null);
   };
 
   const runSpecCheck = async (targetSpec: ControlSpec) => {
@@ -1178,6 +1180,11 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
           </div>
 
           <div className="spec-rail-card action-card">
+            {timeScalePlan && timeScalePlan.time_scale > 1 && (
+              <div className="rail-sub" style={{ marginBottom: 6, color: '#0f5ea8', fontWeight: 600 }}>
+                ⏱ 時間縮放協調：{timeScalePlan.reason}
+              </div>
+            )}
             <button className="spec-btn full" disabled={!spec} onClick={handleDeriveArtifacts}>
               產生 E14 派生資產（點位/情境/假設）
             </button>

@@ -164,6 +164,9 @@ def evaluate_analog_telemetry(
 
     out: dict[str, dict[str, Any]] = {}
     for entry in wiring_map.entries:
+        if (entry.data_type or "").upper() in ("REAL", "LREAL"):
+            # REAL tags already hold engineering values directly, not 0..27648 S7 raw INTs
+            continue
         addr = (entry.address or "").strip().upper()
         if not addr:
             continue

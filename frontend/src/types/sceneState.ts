@@ -232,6 +232,8 @@ export interface CustomSceneMeta {
   description?: string;
   hud_metrics?: CustomHudMetric[];
   quick_actions?: CustomQuickAction[];
+  recommended_time_scale?: number;
+  estimated_cycle_s?: number;
   device_bindings?: Array<{
     id: string;
     label: string;

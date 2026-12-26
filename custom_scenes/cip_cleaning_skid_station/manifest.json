@@ -1,0 +1,332 @@
+{
+  "scene_name": "CELL-AI · 食品製藥級 CIP 原位清洗撬裝工作站",
+  "description": "對不鏽鋼反應槽依序執行預沖洗、鹼洗(加熱)、中間沖洗、酸洗、最終沖洗與空氣吹掃的 CIP 撬裝站，以電導度、溫度與流量作為換步條件。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1214C DC/DC/DC"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "插槽 2 · SM 1222 DQ16"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "插槽 3 · SM 1231 AI4"
+    }
+  ],
+  "faults": [
+    {
+      "id": "fault_tank_low_level",
+      "label": "槽體液位不足",
+      "description": "液位正常訊號消失。液洗或切換階段中觸發警報碼 2，待機時則禁止啟動。",
+      "category": "material"
+    },
+    {
+      "id": "fault_temp_signal",
+      "label": "供液溫度訊號超範圍",
+      "description": "溫度值超出 0 至 100 °C，觸發警報碼 3。",
+      "category": "sensor"
+    },
+    {
+      "id": "fault_over_temp",
+      "label": "供液超溫",
+      "description": "供液溫度達 90 °C 以上，觸發警報碼 4，降至 88 °C 以下才可復歸。",
+      "category": "mechanical"
+    },
+    {
+      "id": "fault_cond_signal",
+      "label": "電導度訊號超範圍",
+      "description": "電導度值超出 0 至 100 mS/cm，觸發警報碼 5。",
+      "category": "sensor"
+    },
+    {
+      "id": "fault_no_flow",
+      "label": "供液流量未建立",
+      "description": "監控階段開始後 5 秒內未偵測到流量，觸發警報碼 6。",
+      "category": "mechanical"
+    },
+    {
+      "id": "fault_flow_loss",
+      "label": "供液流量中斷",
+      "description": "流量建立後中斷超過 3 秒，觸發警報碼 7。",
+      "category": "mechanical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "PRE_RINSE (預沖洗)",
+    "15": "STAGE_SWITCH (階段切換回抽)",
+    "20": "CAUSTIC_WASH (鹼洗加熱循環)",
+    "30": "INTER_RINSE (中間沖洗)",
+    "40": "ACID_WASH (酸洗循環)",
+    "50": "FINAL_RINSE (最終沖洗)",
+    "60": "AIR_PURGE (空氣吹掃)",
+    "70": "COMPLETE (清洗完成)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "槽體液位不足",
+    "3": "供液溫度訊號異常",
+    "4": "供液超溫",
+    "5": "電導度訊號異常",
+    "6": "供液流量未建立",
+    "7": "供液流量中斷",
+    "8": "鹼液升溫逾時",
+    "11": "預沖洗逾時",
+    "12": "鹼洗逾時",
+    "13": "中間沖洗逾時",
+    "14": "酸洗逾時",
+    "15": "最終沖洗逾時",
+    "16": "空氣吹掃逾時"
+  },
+  "hud_metrics": [
+    {
+      "label": "回液電導度",
+      "key": "AI_ConductivityMS",
+      "source": "plc",
+      "unit": "mS/cm",
+      "sub": "鹼≥45 / 酸≥25 / 沖洗<2"
+    },
+    {
+      "label": "供液溫度",
+      "key": "AI_SupplyTempC",
+      "source": "plc",
+      "unit": "°C",
+      "sub": "鹼洗設定 75 °C，上限 90 °C"
+    },
+    {
+      "label": "完成批次",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "批",
+      "sub": "CIP 循環累計"
+    },
+    {
+      "label": "警報代碼",
+      "key": "AlarmCode",
+      "source": "plc",
+      "unit": "",
+      "sub": "0 表示正常"
+    }
+  ],
+  "quick_actions": [],
+  "device_bindings": [
+    {
+      "id": "clean_water_tank",
+      "label": "清水槽",
+      "category": "bin",
+      "worldAnchor": [
+        -3.0,
+        0.9,
+        -1.4
+      ],
+      "highlightRadius": 0.6,
+      "tags": [
+        "Q_WaterValve",
+        "I_TankLevelOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.0",
+        "DI.4"
+      ],
+      "description": "供應預沖洗、中間沖洗與最終沖洗用水"
+    },
+    {
+      "id": "caustic_heating_tank",
+      "label": "鹼洗加熱槽",
+      "category": "bin",
+      "worldAnchor": [
+        -1.6,
+        0.9,
+        -1.4
+      ],
+      "highlightRadius": 0.6,
+      "tags": [
+        "Q_CausticValve",
+        "Q_HeatValve",
+        "AI_SupplyTempC"
+      ],
+      "internals": [
+        "state",
+        "tempOk",
+        "heatRequest"
+      ],
+      "timers": [
+        "tCaustic",
+        "tCausticTo",
+        "tHeatUp"
+      ],
+      "ledIds": [
+        "DQ.1",
+        "2:DQ.1",
+        "3:AI.1"
+      ],
+      "description": "儲存鹼液並以蒸氣加熱至清洗溫度"
+    },
+    {
+      "id": "acid_tank",
+      "label": "酸洗槽",
+      "category": "bin",
+      "worldAnchor": [
+        -0.2,
+        0.9,
+        -1.4
+      ],
+      "highlightRadius": 0.55,
+      "tags": [
+        "Q_AcidValve"
+      ],
+      "internals": [
+        "state",
+        "acidCondOk"
+      ],
+      "timers": [
+        "tAcid",
+        "tAcidTo"
+      ],
+      "ledIds": [
+        "DQ.2"
+      ],
+      "description": "儲存酸液供酸洗循環"
+    },
+    {
+      "id": "target_reactor",
+      "label": "目標清洗不鏽鋼反應槽",
+      "category": "bin",
+      "worldAnchor": [
+        2.6,
+        1.2,
+        0.0
+      ],
+      "highlightRadius": 0.8,
+      "tags": [
+        "Q_SupplyPump",
+        "Q_ReturnPump"
+      ],
+      "internals": [
+        "state",
+        "C_CycleCount"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.9",
+        "2:DQ.0"
+      ],
+      "description": "CIP 清洗對象，經噴淋球進液並由底部回流"
+    },
+    {
+      "id": "water_valve",
+      "label": "清水氣動切斷閥",
+      "category": "actuator",
+      "worldAnchor": [
+        -3.0,
+        0.45,
+        -0.6
+      ],
+      "highlightRadius": 0.22,
+      "tags": [
+        "Q_WaterValve"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.0"
+      ],
+      "description": "沖洗階段開啟清水供應"
+    },
+    {
+      "id": "caustic_valve",
+      "label": "鹼液氣動切斷閥",
+      "category": "actuator",
+      "worldAnchor": [
+        -1.6,
+        0.45,
+        -0.6
+      ],
+      "highlightRadius": 0.22,
+      "tags": [
+        "Q_CausticValve"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.1"
+      ],
+      "description": "鹼洗階段開啟鹼液迴路"
+    },
+    {
+      "id": "acid_valve",
+      "label": "酸液氣動切斷閥",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.2,
+        0.45,
+        -0.6
+      ],
+      "highlightRadius": 0.22,
+      "tags": [
+        "Q_AcidValve"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.2"
+      ],
+      "description": "酸洗階段開啟酸液迴路"
+    },
+    {
+      "id": "drain_valve",
+      "label": "排放氣動切斷閥",
+      "category": "actuator",
+      "worldAnchor": [
+        2.2,
+        0.2,
+        1.2
+      ],
+      "highlightRadius": 0.22,
+      "tags": [
+        "Q_DrainValve"
+      ],
+      "internals": [
+        "state",
+        "drainHold"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.3"
+      ],
+      "description": "沖洗與吹掃時排放廢液"
+    }
+  ],
+  "scene_id": "cip_cleaning_skid_station",
+  "rack_config": {
+    "name": "CIP 原位清洗撬裝工作站 控制系統建議機架(E15 規劃,待確認)",
+    "cpu": "CPU 1214C DC/DC/DC",
+    "slots": {
+      "2": "SM 1222 DQ16",
+      "3": "SM 1231 AI4"
+    }
+  },
+  "created_by": "anthropic:claude-sonnet-5-6",
+  "recommended_time_scale": 12,
+  "estimated_cycle_s": 79.0
+}

@@ -205,6 +205,10 @@ def _normalize_manifest(
     manifest.setdefault("quick_actions", [])
     manifest.setdefault("state_labels", {"0": "IDLE (待機)", "90": "ALARM (警報)"})
     manifest.setdefault("alarm_texts", {"0": "正常", "1": "急停觸發 (E-Stop)"})
+    if manifest.get("recommended_time_scale") is not None:
+        manifest["recommended_time_scale"] = max(1.0, min(20.0, float(manifest["recommended_time_scale"])))
+    if manifest.get("estimated_cycle_s") is not None:
+        manifest["estimated_cycle_s"] = max(0.0, float(manifest["estimated_cycle_s"]))
     return manifest
 
 
@@ -300,8 +304,16 @@ def _verify_stage1(st_code: str, wiring_dict: dict[str, Any], scene_id: str) -> 
 def _verify_stage2(
     staging_dir: Path,
     physics_code: str,
+    control_spec: dict[str, Any] | None = None,
+    st_code: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
-    """Compile physics.py, run 600-tick (12s) closed-loop SimulationRunner, and collect custom telemetry samples."""
+    """Compile physics.py, run 600-frame closed-loop SimulationRunner (with reversible
+    Spec-to-3D time scaling for long-cycle processes), and collect custom telemetry samples.
+    """
+    from ..spec_studio.spec_service import compute_spec_time_scale
+
+    ts_plan = compute_spec_time_scale(control_spec, st_code)
+    scale_int = max(1, min(20, int(round(float(ts_plan.get("time_scale") or 1.0)))))
     errors: list[str] = []
     # 1. Basic safety & syntax check
     try:
@@ -333,8 +345,9 @@ def _verify_stage2(
                 )
                 break
 
-        # Pulse START and simulate 600 ticks (12.0 seconds) to cover multi-cycle / multi-tier motions
-        runner.operator_action("start_pulse", {"duration_s": 0.22})
+        # Pulse START and simulate 600 frames x `scale_int` ticks (reversible virtual time coordinator)
+        pulse_s = max(0.22, scale_int * 0.02 + 0.08)
+        runner.operator_action("start_pulse", {"duration_s": pulse_s})
         seen_states: set[str] = {init_label}
         seen_outputs_true: set[str] = set()
         actuator_active_ticks: dict[str, int] = {}
@@ -406,7 +419,7 @@ def _verify_stage2(
 
         if not errors:
             for step_idx in range(1, 601):
-                st = runner.tick(1)
+                st = runner.tick(scale_int)
                 cur_state = st.plc.state_label
                 seen_states.add(cur_state)
                 custom_now = st.world.custom
@@ -467,9 +480,10 @@ def _verify_stage2(
                     )
                     dead_acts = [t for t in dead_acts if any(v in t.lower() for v in core_verbs)]
                 if dead_acts:
+                    virt_s = round(600 * scale_int * 0.02, 1)
                     errors.append(
-                        f"閉環致動器動作稽核失敗：在 12 秒 (600 ticks) 完整運行中，以下致動器幾乎未實際動作 (<80ms)：{', '.join(dead_acts)}。"
-                        f"各致動器動作 ticks={actuator_active_ticks}。"
+                        f"閉環致動器動作稽核失敗：在 {virt_s:g} 秒 (600×{scale_int}x={600*scale_int} ticks) 完整運行中，以下致動器幾乎未實際動作 (<{4*scale_int*20}ms)：{', '.join(dead_acts)}。"
+                        f"各致動器動作 frames={actuator_active_ticks}。"
                         "常見原因：多個連續狀態共用同一個 TON 計時器（導致 Q 持續 TRUE 跳過後續狀態），或物理條件未滿足。請確認每個動作確實執行完整行程並由極限開關切換下一步！"
                     )
 
@@ -502,6 +516,9 @@ def _verify_stage2(
 
         samples["seen_states"] = sorted(seen_states)
         samples["seen_outputs_true"] = sorted(seen_outputs_true)
+        samples["time_scale"] = scale_int
+        samples["estimated_cycle_s"] = ts_plan["estimated_cycle_s"]
+        samples["virtual_duration_s"] = round(600 * scale_int * 0.02, 1)
     except Exception as exc:
         errors.append(f"閉環物理模擬執行失敗: {type(exc).__name__}: {exc}")
     finally:
@@ -562,8 +579,8 @@ _STAGE1A_ST_SYSTEM = """你是資深工業自動化 PLC 系統架構師，專精
    - 枚舉存取一律用 `E_CellState#IDLE`！
    - VAR 必須包含：`state : E_CellState;`、`AlarmCode : INT;`、`C_CycleCount : DINT;`、`alarmActive : BOOL;`、`blink : BOOL;`
    - 只用 `TON` 與 `R_TRIG` / `F_TRIG`，所有變數先宣告後使用。
-   - 類比輸入/輸出：若無 %IW/%QW 位址可用 REAL；若機架或規格綁定 16-bit `%IW`/`%QW` 位址，請宣告為 `INT`（避免 32-bit REAL 位址寬度不符）。
-   - 按下 `I_StartPB` 後，產線必須能在 2.5~5.0 秒內平順完成一次循環並持續自動重複循環。
+   - 類比輸入/輸出：若無 %IW/%QW 位址可用 REAL；若機架或規格綁定 16-bit `%IW`/`%QW` 位址，INT 可直接綁定 `AT %IW..`，若變數型別為 `REAL`（32-bit）則必須宣告於 `VAR_INPUT`/`VAR_OUTPUT` 並**省略 `AT %IW`/`AT %QW`**（避免 32-bit REAL 與 16-bit Word 位址衝突）。
+   - 若無綁定長週期控制規格，按下 `I_StartPB` 後請在 2.5~5.0 秒內完成一次循環；若已綁定長週期控制規格，請嚴格保留規格內指定的常數秒數（Stage 2 將自動套用時間縮放協調器）。
 4. **嚴格機構閉環與計時器鐵律（違反將導致動作跳過而失敗）**：
    - **絕對禁止**讓多個相鄰狀態以 `OR` 共用同一個 `TON` 計時器（否則前一步 `Q=TRUE` 後 `IN` 沒歸零，下一步會在 10ms 內被直接跳過！）。每個需要計時的步驟必須宣告獨立 `TON` 實例。
    - 每個氣缸/液壓缸/馬達行程步驟，**必須依據真實實體極限感測器到位（例如 `I_FeedEnd`、`I_FeedHome`、`I_PressDownLS`、`I_PressUpLS`、`I_EjectEnd`）切換下一步**，不可用盲目開迴路計時器取代到位回饋！
@@ -806,11 +823,19 @@ def generate_custom_production_line(
         for attempt in range(3):
             prompt = f"請為以下全新工業產線撰寫完整可閉環運行的 IEC 61131-3 ST 程式：\n{req_clean}"
             if spec_prompt_block:
+                from ..spec_studio.spec_service import compute_spec_time_scale
+
+                pre_ts = compute_spec_time_scale(control_spec)
+                timing_rule = (
+                    f"時間常數請嚴格保留 CONTROL SPECIFICATION 的原始簽核秒數（Stage 2 將自動套用 {int(pre_ts['time_scale'])}x 時間縮放協調器，切勿自行改小規格常數）"
+                    if pre_ts["time_scale"] > 1.0
+                    else "確保按下啟動按鈕後能在 3~6 秒內完成完整循環（避免過長秒數延時導致 12s 測試逾時）"
+                )
                 prompt += (
                     f"\n\n{spec_prompt_block}\n\n"
-                    "重要整合要求：請保留上述 CONTROL SPECIFICATION 的所有 I/O 點位名稱、型別、極性與常數，"
+                    "重要整合要求：請保留上述 CONTROL SPECIFICATION 的所有 I/O 點位名稱、型別、極性與常數（若 REAL 點位對應 16-bit %IW/%QW 請省略 AT %IW/%QW 避免位寬錯誤），"
                     "同時於 PROGRAM 內宣告 `state : E_CellState;`、`AlarmCode : INT;`、`C_CycleCount : DINT;` "
-                    "以及 `Q_TowerGreen / Q_TowerYellow / Q_TowerRed / Q_Buzzer` 輸出，並確保按下啟動按鈕後能在 3~6 秒內完成完整循環（避免過長秒數延時導致 12s 測試逾時）。"
+                    f"以及 `Q_TowerGreen / Q_TowerYellow / Q_TowerRed / Q_Buzzer` 輸出，並{timing_rule}。"
                 )
             if st_errors:
                 if attempt > 0:
@@ -969,9 +994,25 @@ def generate_custom_production_line(
         )
 
         # =====================================================================
-        # STAGE 2: Python Physics Generation + 600-Tick (12s) Closed-Loop Self-Test
+        # STAGE 2: Python Physics Generation + Closed-Loop Self-Test (Time-Scale Coordinated)
         # =====================================================================
-        emit("stage2", 45, "生成 Python 物理模型 (physics.py) 並準備 600-tick (12s) 閉環與動作稽核...")
+        from ..spec_studio.spec_service import compute_spec_time_scale
+
+        ts_plan = compute_spec_time_scale(control_spec, st_code)
+        scale_int = max(1, min(20, int(round(float(ts_plan.get("time_scale") or 1.0)))))
+        manifest["recommended_time_scale"] = scale_int
+        manifest["estimated_cycle_s"] = ts_plan["estimated_cycle_s"]
+        (staging_dir / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        if scale_int > 1:
+            emit(
+                "stage2",
+                45,
+                f"時間縮放協調器：偵測長週期規格 (約 {ts_plan['estimated_cycle_s']:g}s)，自動套用 {scale_int}x 可逆縮放並準備閉環稽核...",
+            )
+        else:
+            emit("stage2", 45, "生成 Python 物理模型 (physics.py) 並準備 600-tick (12s) 閉環與動作稽核...")
 
         stage2_prompt = (
             f"目標產線需求：\n{req_clean or (parsed_rack.name if parsed_rack else '')}\n\n"
@@ -1018,7 +1059,12 @@ def generate_custom_production_line(
                 temperature=0.2,
             )
             physics_code = _extract_code_block(resp2.text, ("python", "py"))
-            sim_samples, stage2_errors = _verify_stage2(staging_dir, physics_code)
+            sim_samples, stage2_errors = _verify_stage2(
+                staging_dir,
+                physics_code,
+                control_spec=control_spec,
+                st_code=st_code,
+            )
             if not stage2_errors:
                 break
 
@@ -1028,7 +1074,7 @@ def generate_custom_production_line(
         emit(
             "stage2_done",
             68,
-            f"600-tick (12s) 閉環與致動器稽核通過！實測經歷狀態：{', '.join(sim_samples.get('seen_states', [])[:6])}",
+            f"閉環與致動器稽核通過 ({sim_samples.get('virtual_duration_s', 12.0)}s · {scale_int}x 協調)！實測經歷狀態：{', '.join(sim_samples.get('seen_states', [])[:6])}",
         )
 
         # =====================================================================
@@ -1111,7 +1157,9 @@ def generate_custom_production_line(
                 "st_errors": 0,
                 "wiring_count": len(wiring_map.entries),
                 "rack_modules": [m["model"] for m in manifest["rack_modules"]],
-                "closed_loop_ticks": 600,
+                "closed_loop_ticks": 600 * scale_int,
+                "time_scale": scale_int,
+                "estimated_cycle_s": ts_plan["estimated_cycle_s"],
                 "seen_states": sim_samples.get("seen_states", []),
                 "js_bytes": len(js_code),
                 "repairs": {

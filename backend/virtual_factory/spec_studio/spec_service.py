@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -253,6 +255,60 @@ def recommend_rack_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
+def compute_spec_time_scale(
+    control_spec: dict[str, Any] | None,
+    st_code: str = "",
+    target_window_s: float = 7.0,
+) -> dict[str, Any]:
+    """Deterministically estimate cycle duration from control_spec / ST timers and compute
+    a reversible simulation time scale (`1.0 .. 20.0`) so long-cycle industrial specs
+    pass Stage 2 closed-loop verification without altering signed ST constants.
+    """
+    dwell_sum_s = 0.0
+    fallback_timeout_s = 0.0
+    watchdog_tokens = ("timeout", "watchdog", "wd", "alarm", "err", "fault", "trip", "overtime")
+
+    if control_spec:
+        for u in control_spec.get("units") or []:
+            for t in u.get("timeouts") or []:
+                raw_sec = t.get("seconds")
+                if isinstance(raw_sec, bool) or not isinstance(raw_sec, (int, float)):
+                    continue
+                sec = float(raw_sec)
+                if sec <= 0.0:
+                    continue
+                label = f"{t.get('name', '')} {t.get('comment', '')}".lower()
+                if any(tok in label for tok in watchdog_tokens) or "逾時" in str(t.get("comment", "")):
+                    fallback_timeout_s = max(fallback_timeout_s, sec)
+                else:
+                    dwell_sum_s += sec
+
+    if dwell_sum_s <= 0.0 and st_code:
+        # Fallback: sum non-watchdog T#... literals from ST constants / TON calls
+        unit_mul = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+        for line in st_code.splitlines():
+            low = line.lower()
+            if any(tok in low for tok in watchdog_tokens):
+                continue
+            for m in re.finditer(r"T#(\d+(?:\.\d+)?)(ms|s|m|h)\b", line, re.IGNORECASE):
+                val = float(m.group(1)) * unit_mul[m.group(2).lower()]
+                if 0.0 < val <= 3600.0:
+                    dwell_sum_s += val
+
+    estimated_cycle_s = round(dwell_sum_s if dwell_sum_s > 0.0 else (fallback_timeout_s * 0.6), 2)
+    if estimated_cycle_s <= target_window_s:
+        scale = 1.0
+        reason = "標準節拍（<= 7s），維持 1x 即時驗證"
+    else:
+        scale = float(min(20, max(2, math.ceil(estimated_cycle_s / target_window_s))))
+        reason = f"長週期規格（約 {estimated_cycle_s:g}s），協調 {int(scale)}x 虛擬時間縮放（保留原 ST 常數）"
+    return {
+        "time_scale": scale,
+        "estimated_cycle_s": estimated_cycle_s,
+        "reason": reason,
+    }
+
+
 def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
     """Validate control specification completeness, TBD items, and signoff hash."""
     sp = _spec_mod()
@@ -273,6 +329,7 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
         "io_summary": _count_io(spec),
         "reverted": list(draft_meta.get("reverted") or []),
         "plan": spec.get("plan"),
+        "time_scale_plan": compute_spec_time_scale(spec),
     }
 
 
@@ -411,9 +468,15 @@ def spec_to_prompt_block(spec_input: dict[str, Any], unit_name: str | None = Non
             "I/O Tag Table (declare EXACT names, types, directions, and AT addresses):",
         ]
         for r in u.get("io") or []:
-            parts = [f"- {r.get('name')} : {r.get('type', 'BOOL')} [{r.get('direction', 'IN')}]"]
-            if r.get("address"):
-                parts.append(f"AT {r['address']}")
+            rtype = str(r.get("type") or "BOOL").upper()
+            addr = str(r.get("address") or "").strip()
+            parts = [f"- {r.get('name')} : {rtype} [{r.get('direction', 'IN')}]"]
+            if addr:
+                is_word_addr = addr.upper().startswith(("%IW", "%QW"))
+                if rtype in ("REAL", "LREAL", "DINT", "DWORD") and is_word_addr:
+                    parts.append(f"(rack channel {addr}; omit AT clause in ST so 32-bit {rtype} does not collide with 16-bit word address)")
+                else:
+                    parts.append(f"AT {addr}")
             if r.get("comment"):
                 parts.append(f"// {r['comment']}")
             io_lines.append(" ".join(parts))
