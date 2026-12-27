@@ -68,14 +68,21 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
       .catch(() => {});
   }, []);
 
-  // Refresh active wiring table whenever scene or program changes
+  // Refresh active wiring table whenever scene or program changes (cancel stale requests on switch)
   useEffect(() => {
-    fetch('/api/wiring')
+    const controller = new AbortController();
+    let active = true;
+    setBindings([]);
+    fetch('/api/wiring', { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.bindings) setBindings(data.bindings);
+        if (active && data?.bindings) setBindings(data.bindings);
       })
       .catch(() => {});
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [state?.scene_id, state?.plc.program_name]);
 
   // Preload Blender .off.webp & .leds.webp for all mounted modules

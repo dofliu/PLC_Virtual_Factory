@@ -33,6 +33,8 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
   onReloaded,
 }) => {
   const [tab, setTab] = useState<WorkbenchTab>('rack');
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitRightTab, setSplitRightTab] = useState<WorkbenchTab>('rack');
   const [height, setHeight] = useState(268);
   const draggingRef = useRef(false);
   const startYRef = useRef(0);
@@ -132,6 +134,91 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
     window.addEventListener('mouseup', onUp);
   };
 
+  const toggleSplitMode = () => {
+    setSplitMode((prev) => {
+      const next = !prev;
+      if (next) {
+        if (tab === 'rack') setSplitRightTab('rack');
+        else if (tab === 'waveform') setSplitRightTab('waveform');
+        else if (tab === 'watch') setSplitRightTab('watch');
+        else setSplitRightTab('rack');
+        setTab('ladder');
+        setHeight((h) => Math.max(h, 315));
+        if (!open) onToggleOpen();
+      }
+      return next;
+    });
+  };
+
+  const renderTabContent = (activeTab: WorkbenchTab) => {
+    switch (activeTab) {
+      case 'rack':
+        return (
+          <PLCRackMonitor
+            state={state}
+            selectedDeviceId={selectedDeviceId}
+            selectedTag={selectedTag}
+            onSelectDevice={onSelectDevice}
+          />
+        );
+      case 'watch':
+        return (
+          <WatchTable
+            state={state}
+            selectedDeviceId={selectedDeviceId}
+            selectedTag={selectedTag}
+            onSelectDevice={onSelectDevice}
+          />
+        );
+      case 'livest':
+        return <LiveSTView state={state} onReloaded={onReloaded} />;
+      case 'ladder':
+        return (
+          <LiveLadderView
+            state={state}
+            selectedTag={selectedTag}
+            onSelectDevice={onSelectDevice}
+          />
+        );
+      case 'waveform':
+        return (
+          <WaveformMonitor
+            state={state}
+            samples={wfSamplesRef.current}
+            sampleVersion={wfVersion}
+            onClearBuffer={clearWaveform}
+            selectedTag={selectedTag}
+            onSelectDevice={onSelectDevice}
+          />
+        );
+      default:
+        return (
+          <pre className="json-viewer full-json">
+            {state
+              ? JSON.stringify(
+                  {
+                    schema_version: state.schema_version,
+                    sim: state.sim,
+                    conveyor: state.world.conveyors[0],
+                    pusher: state.world.actuators[0],
+                    sensors: state.world.sensors.map((s) => ({
+                      id: s.id,
+                      tag: s.plc_tag,
+                      pos: s.position,
+                      active: s.active,
+                    })),
+                    items: state.world.items,
+                    plc_timers: state.plc.timers,
+                  },
+                  null,
+                  2
+                )
+              : '// waiting for state...'}
+          </pre>
+        );
+    }
+  };
+
   return (
     <section
       className={`bottom-workbench ${open ? 'open' : 'collapsed'}`}
@@ -204,6 +291,14 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
         </div>
 
         <div className="wb-right">
+          <button
+            type="button"
+            className={`wb-split-btn ${splitMode && open ? 'active' : ''}`}
+            onClick={toggleSplitMode}
+            title="同屏並排顯示階梯圖即時亮燈與機架燈號/波形圖"
+          >
+            {splitMode ? '關閉雙欄' : '雙欄聯動'}
+          </button>
           <span className="wb-meta">
             PLC_ST_Auto ·{' '}
             {state?.sim.adapter_mode === 'modbus_hil'
@@ -275,63 +370,45 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
 
       {open && (
         <div className="wb-body">
-          {tab === 'rack' && (
-            <PLCRackMonitor
-              state={state}
-              selectedDeviceId={selectedDeviceId}
-              selectedTag={selectedTag}
-              onSelectDevice={onSelectDevice}
-            />
-          )}
-          {tab === 'watch' && (
-            <WatchTable
-              state={state}
-              selectedDeviceId={selectedDeviceId}
-              selectedTag={selectedTag}
-              onSelectDevice={onSelectDevice}
-            />
-          )}
-          {tab === 'livest' && <LiveSTView state={state} onReloaded={onReloaded} />}
-          {tab === 'ladder' && (
-            <LiveLadderView
-              state={state}
-              selectedTag={selectedTag}
-              onSelectDevice={onSelectDevice}
-            />
-          )}
-          {tab === 'waveform' && (
-            <WaveformMonitor
-              state={state}
-              samples={wfSamplesRef.current}
-              sampleVersion={wfVersion}
-              onClearBuffer={clearWaveform}
-              selectedTag={selectedTag}
-              onSelectDevice={onSelectDevice}
-            />
-          )}
-          {tab === 'json' && (
-            <pre className="json-viewer full-json">
-              {state
-                ? JSON.stringify(
-                    {
-                      schema_version: state.schema_version,
-                      sim: state.sim,
-                      conveyor: state.world.conveyors[0],
-                      pusher: state.world.actuators[0],
-                      sensors: state.world.sensors.map((s) => ({
-                        id: s.id,
-                        tag: s.plc_tag,
-                        pos: s.position,
-                        active: s.active,
-                      })),
-                      items: state.world.items,
-                      plc_timers: state.plc.timers,
-                    },
-                    null,
-                    2
-                  )
-                : '// waiting for state...'}
-            </pre>
+          {splitMode ? (
+            <div className="wb-split-grid">
+              <div className="wb-split-pane">
+                <div className="wb-split-hdr">
+                  <span className="wb-split-lbl">左欄（即時連動）</span>
+                  <select
+                    className="wb-split-sel"
+                    value={tab}
+                    onChange={(e) => setTab(e.target.value as WorkbenchTab)}
+                  >
+                    <option value="ladder">階梯圖即時監控</option>
+                    <option value="rack">PLC 控制櫃 &amp; 模組燈號</option>
+                    <option value="watch">變數與計時器監控表</option>
+                    <option value="waveform">數位波形圖</option>
+                    <option value="livest">ST 即時線上監控</option>
+                  </select>
+                </div>
+                <div className="wb-split-body">{renderTabContent(tab)}</div>
+              </div>
+              <div className="wb-split-pane">
+                <div className="wb-split-hdr">
+                  <span className="wb-split-lbl">右欄（同步對照）</span>
+                  <select
+                    className="wb-split-sel"
+                    value={splitRightTab}
+                    onChange={(e) => setSplitRightTab(e.target.value as WorkbenchTab)}
+                  >
+                    <option value="rack">PLC 控制櫃 &amp; 模組燈號</option>
+                    <option value="waveform">數位波形圖</option>
+                    <option value="watch">變數與計時器監控表</option>
+                    <option value="ladder">階梯圖即時監控</option>
+                    <option value="livest">ST 即時線上監控</option>
+                  </select>
+                </div>
+                <div className="wb-split-body">{renderTabContent(splitRightTab)}</div>
+              </div>
+            </div>
+          ) : (
+            renderTabContent(tab)
           )}
         </div>
       )}

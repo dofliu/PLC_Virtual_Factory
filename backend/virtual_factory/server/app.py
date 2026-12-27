@@ -34,11 +34,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..ai_builder.custom_loader import delete_custom_scene_package
+from ..ai_builder.custom_loader import delete_custom_scene_package, is_valid_scene_slug
 from ..ai_builder.job_manager import BuildJobManager
 from ..ai_builder.llm_client import get_provider_catalog
 from ..ai_builder.scene_refiner import list_scene_versions, rollback_scene_version
-from ..ladder import compile_ladder_to_st, st_to_ladder
+from ..ladder import compile_ladder_to_st, st_to_editable_ladder, st_to_ladder
 from ..config import (
     CUSTOM_SCENES_DIR,
     DEFAULT_PLC_HTTP_URL,
@@ -257,6 +257,13 @@ class LadderCompileRequest(BaseModel):
     program_name: str = "LadderMain"
     rungs: list[dict[str, Any]]
     profile: str = "siemens-s7-1200"
+
+
+class LadderProjectSaveRequest(BaseModel):
+    program_name: str = "LadderMain"
+    rungs: list[dict[str, Any]]
+    profile: str = "siemens-s7-1200"
+    apply_to_scene: bool = False
 
 
 class RAGAddRequest(BaseModel):
@@ -676,7 +683,7 @@ def create_app(
         return {"ok": True, "job_id": job.job_id, "job": job.to_dict()}
 
     @app.get("/api/ladder")
-    async def api_get_live_ladder(max_rungs: int = 80) -> dict[str, Any]:
+    async def api_get_live_ladder(max_rungs: int = 120) -> dict[str, Any]:
         """Return deterministic Ladder Logic rungs for the currently loaded ST program."""
         return st_to_ladder(runner.st_code, max_rungs=max(1, min(200, max_rungs)))
 
@@ -821,6 +828,77 @@ def create_app(
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/ladder/extract_editable")
+    async def api_extract_editable_ladder(req: LadderParseRequest) -> dict[str, Any]:
+        return st_to_editable_ladder(req.st_code, max_rungs=req.max_rungs)
+
+    @app.get("/api/ladder/project/{scene_id}")
+    async def api_get_project_ladder(scene_id: str) -> dict[str, Any]:
+        import json as _json
+
+        if not is_valid_scene_slug(scene_id):
+            raise HTTPException(status_code=400, detail="無效的場景識別碼")
+        scene_dir = CUSTOM_SCENES_DIR / scene_id
+        if not scene_dir.is_dir():
+            raise HTTPException(status_code=404, detail="找不到自訂產線專案")
+        ld_file = scene_dir / "program.ld.json"
+        if ld_file.is_file():
+            data = _json.loads(ld_file.read_text(encoding="utf-8"))
+            return {
+                "ok": True,
+                "scene_id": scene_id,
+                "source": "project_ld",
+                "program_name": str(data.get("program_name") or scene_id),
+                "rungs": list(data.get("rungs") or []),
+                "rung_count": len(data.get("rungs") or []),
+                "skipped_count": 0,
+                "skipped_reasons": [],
+            }
+        st_file = scene_dir / "program.st"
+        if not st_file.is_file():
+            raise HTTPException(status_code=404, detail="專案缺少 program.st 與 program.ld.json")
+        extracted = st_to_editable_ladder(st_file.read_text(encoding="utf-8"), max_rungs=100)
+        return {"scene_id": scene_id, **extracted}
+
+    @app.post("/api/ladder/project/{scene_id}")
+    async def api_save_project_ladder(scene_id: str, req: LadderProjectSaveRequest) -> dict[str, Any]:
+        import json as _json
+
+        if not is_valid_scene_slug(scene_id):
+            raise HTTPException(status_code=400, detail="無效的場景識別碼")
+        scene_dir = CUSTOM_SCENES_DIR / scene_id
+        if not scene_dir.is_dir():
+            raise HTTPException(status_code=404, detail="找不到自訂產線專案")
+        compiled = compile_ladder_to_st(
+            program_name=req.program_name,
+            rungs=req.rungs,
+            profile=req.profile,
+        )
+        ld_payload = {
+            "schema_version": 1,
+            "program_name": compiled["program_name"],
+            "profile": req.profile,
+            "rungs": req.rungs,
+            "compiled_ok": bool(compiled["ok"]),
+        }
+        (scene_dir / "program.ld.json").write_text(
+            _json.dumps(ld_payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        applied = False
+        if req.apply_to_scene and compiled["ok"]:
+            (scene_dir / "program.st").write_text(compiled["st_code"], encoding="utf-8")
+            applied = True
+            if runner.scene.scene_id == scene_id:
+                runner.load_program(compiled["st_code"], scan_ms=runner.scan_ms, reset_scene=True)
+                await _push_state()
+        return {
+            "ok": bool(compiled["ok"]),
+            "scene_id": scene_id,
+            "saved_ld": True,
+            "applied_st": applied,
+            **compiled,
+        }
 
     @app.post("/api/ai/custom_scene/refine")
     async def start_ai_refine_scene(req: AIRefineSceneRequest) -> dict[str, Any]:

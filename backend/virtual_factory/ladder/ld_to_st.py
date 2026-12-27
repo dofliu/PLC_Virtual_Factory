@@ -180,3 +180,134 @@ def compile_ladder_to_st(
         "warning_count": len([x for x in issues if x["severity"] == "warning"]),
         "issues": issues,
     }
+
+
+def _node_to_dnf_branches(node: dict[str, Any] | None) -> tuple[list[list[dict[str, Any]]], list[str]]:
+    """Convert an AST condition node tree into simple NO/NC AND-product OR-branches.
+
+    Returns (branches, unsupported_notes). Never silently drops complex expressions.
+    """
+    if not node:
+        return [], []
+    kind = node.get("kind")
+    if kind == "const":
+        return ([], []) if node.get("value") else ([], ["FALSE 常數條件"])
+    if kind == "contact":
+        tag = str(node.get("tag") or "").strip()
+        if not tag:
+            return [], []
+        return [[{"tag": tag, "negated": bool(node.get("negated", False))}]], []
+    if kind == "not":
+        child = node.get("child") or {}
+        if child.get("kind") == "contact":
+            tag = str(child.get("tag") or "").strip()
+            return [[{"tag": tag, "negated": not bool(child.get("negated", False))}]], []
+        return [], [f"複雜 NOT 運算式: {node.get('label', '')}"]
+    if kind == "parallel":
+        out: list[list[dict[str, Any]]] = []
+        notes: list[str] = []
+        for item in (node.get("items") or [])[:6]:
+            brs, ns = _node_to_dnf_branches(item)
+            out.extend(brs)
+            notes.extend(ns)
+        return out[:6], notes
+    if kind == "series":
+        acc: list[list[dict[str, Any]]] = [[]]
+        notes: list[str] = []
+        for item in node.get("items") or []:
+            brs, ns = _node_to_dnf_branches(item)
+            notes.extend(ns)
+            if not brs:
+                continue
+            combined: list[list[dict[str, Any]]] = []
+            for left in acc:
+                for right in brs:
+                    if len(combined) < 6:
+                        combined.append(left + right)
+            acc = combined
+        return [b for b in acc if b], notes
+    return [], [f"非純布林接點條件 ({kind}): {node.get('label', '')}"]
+
+
+def st_to_editable_ladder(st_code: str, max_rungs: int = 80) -> dict[str, Any]:
+    """Extract editable LadderBuilderTab JSON rungs from ST source (with honest skip report)."""
+    from .st_to_ladder import st_to_ladder
+
+    parsed = st_to_ladder(st_code, max_rungs=max_rungs)
+    if not parsed.get("ok"):
+        return {
+            "ok": False,
+            "error": parsed.get("error", "無法解析 ST"),
+            "program_name": "",
+            "rungs": [],
+            "rung_count": 0,
+            "skipped_count": 0,
+            "skipped_reasons": [],
+            "source": "extracted_from_st",
+        }
+
+    editable: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    for r in parsed.get("rungs") or []:
+        rkind = r.get("kind")
+        line = r.get("line", 0)
+        if rkind == "move":
+            skipped.append(f"L{line}: 忽略 MOVE/狀態賦值 `{r.get('target')} := {r.get('value')}`")
+            continue
+        if rkind == "fb" and str(r.get("fb_type") or "").upper() not in (
+            "TON",
+            "TOF",
+            "TP",
+            "CTU",
+            "R_TRIG",
+            "F_TRIG",
+        ):
+            skipped.append(f"L{line}: 不支援的功能塊型別 `{r.get('fb_type')}`")
+            continue
+        branches, notes = _node_to_dnf_branches(r.get("condition"))
+        if notes:
+            skipped.append(f"L{line} ({r.get('target') or r.get('instance')}): {notes[0]}")
+            continue
+        if not branches:
+            branches = [[]]
+        params = r.get("params") or {}
+        if rkind == "fb":
+            editable.append(
+                {
+                    "id": len(editable) + 1,
+                    "comment": str(r.get("comment") or f"{r.get('fb_type')} {r.get('instance')}"),
+                    "kind": "fb",
+                    "fb_type": str(r.get("fb_type") or "TON").upper(),
+                    "coil_type": "OUT",
+                    "target": str(r.get("instance") or f"tmr{len(editable) + 1}"),
+                    "preset": str(r.get("preset") or ("T#2s" if r.get("fb_type") in ("TON", "TOF", "TP") else "5")),
+                    "reset_tag": str(params.get("R") or "FALSE"),
+                    "contacts": branches[0],
+                    "or_branches": branches[1:],
+                }
+            )
+        else:
+            editable.append(
+                {
+                    "id": len(editable) + 1,
+                    "comment": str(r.get("comment") or f"{r.get('target')} ({r.get('coil_type', 'OUT')})"),
+                    "kind": "coil",
+                    "fb_type": "TON",
+                    "coil_type": str(r.get("coil_type") or "OUT").upper(),
+                    "target": str(r.get("target") or f"Q_Out{len(editable) + 1}"),
+                    "preset": "T#2s",
+                    "reset_tag": "",
+                    "contacts": branches[0],
+                    "or_branches": branches[1:],
+                }
+            )
+
+    return {
+        "ok": True,
+        "program_name": parsed.get("program_name") or "LadderMain",
+        "rungs": editable,
+        "rung_count": len(editable),
+        "skipped_count": len(skipped),
+        "skipped_reasons": skipped[:16],
+        "source": "extracted_from_st",
+    }

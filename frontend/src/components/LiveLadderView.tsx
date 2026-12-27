@@ -130,7 +130,7 @@ export const LiveLadderView: React.FC<LiveLadderViewProps> = ({
 
   const loadLadder = async () => {
     try {
-      const r = await fetch('/api/ladder?max_rungs=80');
+      const r = await fetch('/api/ladder?max_rungs=120');
       const d = await r.json();
       if (d.ok) {
         setProgramName(d.program_name || 'Main');
@@ -152,9 +152,7 @@ export const LiveLadderView: React.FC<LiveLadderViewProps> = ({
     if (!tag) return;
     const baseTag = tag.split('.')[0];
     const dev = findDeviceByTag(baseTag);
-    if (dev) {
-      onSelectDevice(dev.id, baseTag);
-    }
+    onSelectDevice(dev ? dev.id : null, baseTag);
   };
 
   const renderCondition = (node: LadderNode, railOn: boolean, keyPrefix: string): React.ReactNode => {

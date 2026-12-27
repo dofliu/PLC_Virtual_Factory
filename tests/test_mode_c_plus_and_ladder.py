@@ -158,3 +158,83 @@ def test_ld_to_st_compile_and_roundtrip() -> None:
         assert rp.status_code == 200
         assert rp.json()["ok"] is True
         assert rp.json()["rung_count"] == 3
+
+
+def test_st_to_editable_ladder_and_project_ld_persistence(tmp_path: Path, monkeypatch) -> None:
+    import virtual_factory.server.app as app_mod
+
+    monkeypatch.setattr(app_mod, "CUSTOM_SCENES_DIR", tmp_path)
+    proj = tmp_path / "ld_demo_cell"
+    proj.mkdir()
+    rungs = [
+        {
+            "comment": "self-latch",
+            "kind": "coil",
+            "coil_type": "OUT",
+            "target": "Q_MotorRun",
+            "contacts": [
+                {"tag": "I_EStopOk", "negated": False},
+                {"tag": "I_StartPB", "negated": False},
+            ],
+            "or_branches": [
+                [
+                    {"tag": "I_EStopOk", "negated": False},
+                    {"tag": "Q_MotorRun", "negated": False},
+                ]
+            ],
+        },
+        {
+            "comment": "delay fan",
+            "kind": "fb",
+            "fb_type": "TON",
+            "target": "tmrFan",
+            "preset": "T#2s",
+            "contacts": [{"tag": "Q_MotorRun", "negated": False}],
+            "or_branches": [],
+        },
+    ]
+
+    app = create_app(scene_id="conveyor_sorting", auto_start=False)
+    with TestClient(app) as client:
+        # Save .ld.json + compiled program.st into temp custom scene
+        rs = client.post(
+            "/api/ladder/project/ld_demo_cell",
+            json={"program_name": "LdDemo", "rungs": rungs, "apply_to_scene": True},
+        )
+        assert rs.status_code == 200
+        saved = rs.json()
+        assert saved["ok"] is True
+        assert saved["saved_ld"] is True
+        assert saved["applied_st"] is True
+        assert (proj / "program.ld.json").is_file()
+        assert (proj / "program.st").is_file()
+
+        # Reload persisted project .ld.json directly
+        rg = client.get("/api/ladder/project/ld_demo_cell")
+        assert rg.status_code == 200
+        gd = rg.json()
+        assert gd["source"] == "project_ld"
+        assert gd["rung_count"] == 2
+        assert len(gd["rungs"][0]["or_branches"]) == 1
+
+        # Extract editable LD back from compiled ST (verifying OR-branch preservation)
+        re_ext = client.post("/api/ladder/extract_editable", json={"st_code": saved["st_code"]})
+        assert re_ext.status_code == 200
+        ed = re_ext.json()
+        assert ed["ok"] is True
+        assert ed["rung_count"] == 2
+        assert len(ed["rungs"][0]["or_branches"]) == 1
+        assert ed["rungs"][1]["kind"] == "fb"
+
+        # Complex CASE assignment should be honestly reported as skipped
+        case_st = (
+            "PROGRAM ComplexCase\n"
+            "VAR\n  step : INT;\nEND_VAR\n"
+            "VAR_OUTPUT\n  Q_Run : BOOL;\nEND_VAR\n"
+            "CASE step OF\n  0: step := 1;\nEND_CASE;\n"
+            "Q_Run := TRUE;\n"
+            "END_PROGRAM\n"
+        )
+        rc = client.post("/api/ladder/extract_editable", json={"st_code": case_st})
+        assert rc.status_code == 200
+        assert rc.json()["skipped_count"] >= 1

@@ -708,6 +708,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               />
             ) : tab === 'ld_builder' ? (
               <LadderBuilderTab
+                currentST={stCode}
                 onCompiledST={(code) => {
                   setStCode(code);
                   setTab('st');
