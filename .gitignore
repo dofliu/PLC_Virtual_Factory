@@ -21,3 +21,7 @@ npm-debug.log*
 *.log
 .DS_Store
 Thumbs.db
+
+# Demo videos (archived on Google Drive: PLC_Virtual_Factory_Demos)
+demos/*.mp4
+demos/*.webm
