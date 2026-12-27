@@ -164,9 +164,6 @@ def evaluate_analog_telemetry(
 
     out: dict[str, dict[str, Any]] = {}
     for entry in wiring_map.entries:
-        if (entry.data_type or "").upper() in ("REAL", "LREAL"):
-            # REAL tags already hold engineering values directly, not 0..27648 S7 raw INTs
-            continue
         addr = (entry.address or "").strip().upper()
         if not addr:
             continue
@@ -176,8 +173,15 @@ def evaluate_analog_telemetry(
         raw_val = snapshot.get(entry.plc_tag)
         if raw_val is None or isinstance(raw_val, bool):
             continue
+        is_real_eng = (entry.data_type or "").upper() in ("REAL", "LREAL")
         try:
-            raw_int = int(round(float(raw_val)))
+            if is_real_eng:
+                if not getattr(ch, "scale", None):
+                    # Unscaled REAL tags already hold engineering values without a rack scale mapping
+                    continue
+                raw_int = int(ch.raw_of(eng=float(raw_val)))
+            else:
+                raw_int = int(round(float(raw_val)))
             raw_int = max(-32768, min(32767, raw_int))
             info = ch.read(raw_int)
         except Exception:

@@ -3,6 +3,12 @@
   "cpu": "CPU 1214C DC/DC/DC",
   "slots": {
     "2": "SM 1222 DQ16",
-    "3": "SM 1231 AI4"
+    "3": {
+      "model": "SM 1231 AI4",
+      "analog": {
+        "AI.0": {"range": "4-20mA", "scale": [0, 100], "unit": "mS/cm", "note": "回流電導度 0-100 mS/cm"},
+        "AI.1": {"range": "4-20mA", "scale": [0, 100], "unit": "°C", "note": "供液溫度 0-100 °C"}
+      }
+    }
   }
 }

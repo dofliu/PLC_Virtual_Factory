@@ -15,13 +15,27 @@ interface SceneViewportProps {
   onDeviceClick: (deviceId: string | null) => void;
 }
 
-const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string }> = [
-  { id: 'iso', label: '等角總覽' },
-  { id: 'sorter', label: '分揀特寫' },
-  { id: 'cabinet', label: '電控櫃特寫' },
-  { id: 'top', label: '俯視' },
-  { id: 'side', label: '側視' },
-];
+const getCameraPresets = (
+  sceneId: string | undefined,
+  isCustom: boolean,
+  scaleMode: string | undefined
+): Array<{ id: CameraPreset; label: string }> => {
+  const focusLabel =
+    scaleMode === 'plant'
+      ? '廠區近景'
+      : sceneId === 'tank_level'
+      ? '槽體特寫'
+      : sceneId === 'gantry_pick_place' || isCustom
+      ? '機台特寫'
+      : '分揀特寫';
+  return [
+    { id: 'iso', label: scaleMode === 'plant' ? '廠區總覽' : '等角總覽' },
+    { id: 'sorter', label: focusLabel },
+    { id: 'cabinet', label: '電控櫃特寫' },
+    { id: 'top', label: '俯視' },
+    { id: 'side', label: '側視' },
+  ];
+};
 
 export const SceneViewport: React.FC<SceneViewportProps> = ({
   state,
@@ -240,7 +254,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
 
         {state && isAiCustom && (
           <div className="counter-strip">
-            {(state.custom_meta?.hud_metrics || []).slice(0, 3).map((m, idx) => {
+            {(state.custom_meta?.hud_metrics || []).slice(0, 4).map((m, idx) => {
               const rawVal =
                 m.source === 'plc'
                   ? state.plc.internals?.[m.key] ?? state.plc.inputs?.[m.key] ?? state.plc.outputs?.[m.key]
@@ -320,7 +334,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
           <span className="cam-icon-label">
             <IconCamera size={13} />
           </span>
-          {CAMERA_PRESETS.map((p) => (
+          {getCameraPresets(state?.scene_id, isAiCustom, state?.custom_meta?.scale_mode).map((p) => (
             <button
               key={p.id}
               className="cam-btn"

@@ -58,7 +58,16 @@ function buildCustomCell(THREE, ctx) {
 3. **Industrial detail cues**: Add cable chains / pneumatic blue hoses (`TubeGeometry`), motor cooling housings, linear rail shafts (`chrome`), glowing status LEDs (`MeshStandardMaterial` with `emissiveIntensity: 2.2`), and hazard striping where appropriate.
 4. **Live PLC visual feedback**: Every `Q_*` output and `I_*` sensor must produce an unmistakable visual cue in `update(state)` (e.g. moving axes, rotating shafts, closing gripper jaws, glowing sensor beams/LEDs, fault red rings).
 
-## 4. Verification Protocol (Self-Check Before Accepting)
+## 4. Plant Scale Mode（大型廠區縮尺漫遊模式）
+
+For multi-unit continuous-process sites (geothermal power plants, municipal water treatment trains, petrochemical tank farms, multi-cell lines), set `"scale_mode": "plant"` in `manifest.json`:
+
+- **Expanded Metric Footprint**: `tx ∈ [-6.5, +6.5]`, `tz ∈ [-4.5, +4.5]`, floor strictly `ty = 0.0`.
+- **Host Auto-Adaptation**: `Three3DRenderer` automatically expands the epoxy floor (`64×64 m`), activates a subtle metric plant grid, widens directional shadow frustum (`±12 m`), pushes fog out (`24–60 m`), and extends OrbitControls (`maxDistance = 26 m`) plus wider camera presets (`廠區總覽` / `廠區近景`).
+- **Control Cabinet & Stack Light**: Keep exclusion zones clear (`tx ∈ [-1.75, -0.78], tz ∈ [-1.35, -0.70]` and `tx ∈ [-2.50, -2.05], tz ∈ [-0.95, -0.50]`) so the central PLC control station remains clearly visible at the front-left of the plant pad.
+- **Process Instrumentation**: Pair analog AI/AQ channels (`scale`/`unit` in `rack.json`) with crisp `CanvasTexture` tank gauges/LCDs and `hud_metrics` (up to 4 KPI tiles) so continuous PID trends stay readable in the Waveform Monitor.
+
+## 5. Verification Protocol (Self-Check Before Accepting)
 1. **Closed-loop PLC check**: Run >= 200 closed-loop ticks with `PLC_ST_Auto` `VirtualPLC` verifying 0 ST errors and expected state transitions.
 2. **Runtime & WebGL check**: Load in headless Playwright, verify 0 console errors and 0 WebGL warnings.
 3. **Visual Audit (Vision-in-the-Loop)**: Capture a 1360×860 screenshot and verify:

@@ -271,3 +271,113 @@ def test_spec_draft_bridge_retries_malformed_json(monkeypatch) -> None:
     out = bridge.complete("sys", "usr")
     assert calls["n"] == 2
     assert "OkUnit" in out
+
+
+def test_analog_scale_enrichment_timing_conflicts_and_polarity_guard() -> None:
+    from virtual_factory.ai_builder.custom_generator import _verify_stage1
+    from virtual_factory.engine.dynamic_scene import DynamicCustomScene
+    from virtual_factory.engine.sim_runner import SimulationRunner
+    from virtual_factory.plc_adapter.hw_bridge import evaluate_analog_telemetry
+    from virtual_factory.spec_studio.spec_service import (
+        check_spec_timing_conflicts,
+        recommend_rack_from_spec,
+        validate_spec,
+    )
+    from virtual_factory.wiring.mapper import WiringMap
+
+    spec = {
+        "spec_version": 1,
+        "project": "CIP Skid",
+        "units": [
+            {
+                "name": "CipSeq",
+                "io": [
+                    {"name": "I_StartPB", "type": "BOOL", "direction": "IN", "contact": "NO", "active": "start"},
+                    {"name": "I_TankLevelOk", "type": "BOOL", "direction": "IN", "contact": "NC", "active": "ok", "fail_state": "FALSE"},
+                    {"name": "AI_Cond", "type": "REAL", "direction": "IN", "kind": "AI", "comment": "回流電導度 0-100 mS/cm"},
+                    {"name": "Q_Pump", "type": "BOOL", "direction": "OUT"},
+                ],
+                "setpoints": [],
+                "timeouts": [
+                    {"name": "HEAT_UP_TIMEOUT", "seconds": 30, "source": "user"},
+                    {"name": "CAUSTIC_WASH_TIME", "seconds": 20, "source": "user"},
+                    {"name": "CAUSTIC_WASH_TIMEOUT", "seconds": 45, "source": "user"},
+                    {"name": "PRE_RINSE_TIME", "seconds": 12, "source": "user"},
+                    {"name": "PRE_RINSE_TIMEOUT", "seconds": 10, "source": "user"},
+                ],
+                "sequences": [{"name": "Run", "steps": ["Wash"]}],
+                "interlocks": [],
+                "safety_functions": [],
+                "open_questions": [],
+            }
+        ],
+        "plan": {
+            "rack": {
+                "name": "CIP Rack",
+                "cpu": "CPU 1214C DC/DC/DC",
+                "slots": {"2": {"model": "SM 1231 AI4", "analog": {"AI.0": {"range": "4-20mA"}}}},
+            }
+        },
+    }
+
+    # 1. Analog scale & unit enriched automatically from spec comments
+    rec = recommend_rack_from_spec(spec)
+    ai0 = rec["slots"]["2"]["analog"]["AI.0"]
+    assert ai0["scale"] == [0, 100]
+    assert ai0["unit"] == "mS/cm"
+
+    # 2. Cross-timeout conflict detection surfaced in validate_spec
+    warns = check_spec_timing_conflicts(spec)
+    assert any("PRE_RINSE_TIME" in w["msg"] for w in warns)
+    assert any("升溫逾時" in w["msg"] and "CAUSTIC_WASH_TIMEOUT" in w["msg"] for w in warns)
+    val = validate_spec(spec)
+    assert any("時序矛盾" in i["msg"] for i in val["issues"])
+
+    # 3. Stage 1B NO/NC polarity cross-check against control_spec
+    st = (
+        "PROGRAM PolMini\n"
+        "VAR_INPUT\n  I_StartPB : BOOL;\n  I_TankLevelOk : BOOL;\n  AI_Cond : REAL;\nEND_VAR\n"
+        "VAR_OUTPUT\n  Q_Pump : BOOL;\nEND_VAR\n"
+        "Q_Pump := I_StartPB AND I_TankLevelOk;\n"
+        "END_PROGRAM\n"
+    )
+    bad_wmap = {
+        "scene_id": "pol_mini",
+        "entries": [
+            {"plc_tag": "I_StartPB", "plant_signal": "panel.start_pb", "direction": "plant_to_plc", "data_type": "BOOL", "address": "%I0.0", "contact": "NO", "invert": False},
+            {"plc_tag": "I_TankLevelOk", "plant_signal": "sensor.level_ok", "direction": "plant_to_plc", "data_type": "BOOL", "address": "%I0.1", "contact": "NO", "invert": False},
+            {"plc_tag": "AI_Cond", "plant_signal": "sensor.cond", "direction": "plant_to_plc", "data_type": "REAL", "address": "%IW96", "contact": "ANALOG", "invert": False},
+            {"plc_tag": "Q_Pump", "plant_signal": "actuator.pump", "direction": "plc_to_plant", "data_type": "BOOL", "address": "%Q0.0", "contact": "NO", "invert": False},
+        ],
+    }
+    _, errs = _verify_stage1(st, bad_wmap, "pol_mini", control_spec=spec)
+    assert any("I_TankLevelOk" in e and "NC" in e for e in errs)
+
+    # 4. Scaled REAL analog telemetry computes mA + overflow fault diagnostics
+    rack_cfg = {k: v for k, v in rec.items() if k in ("name", "cpu", "slots")}
+    wmap = WiringMap.model_validate(bad_wmap)
+    tel_ok = evaluate_analog_telemetry(rack_cfg, wmap, {"AI_Cond": 50.0})
+    assert tel_ok["AI_Cond"]["eng"] == 50.0
+    assert tel_ok["AI_Cond"]["signal"] == 12.0
+    assert tel_ok["AI_Cond"]["is_fault"] is False
+    tel_ov = evaluate_analog_telemetry(rack_cfg, wmap, {"AI_Cond": 120.0})
+    assert tel_ov["AI_Cond"]["state"] == "overflow"
+    assert tel_ov["AI_Cond"]["is_fault"] is True
+
+    # 5. Verify CIP scene NC polarity & scaled rack telemetry end-to-end
+    from virtual_factory.ai_builder.custom_loader import load_custom_scene_from_dir
+
+    cip_dir = ROOT / "custom_scenes" / "cip_cleaning_skid_station"
+    if cip_dir.is_dir():
+        runner = SimulationRunner(scene=load_custom_scene_from_dir(cip_dir))
+        try:
+            st0 = runner.tick(2)
+            assert st0.plc.inputs["I_TankLevelOk"] is True
+            assert st0.plc.alarm_code == 0
+            assert st0.plc.analog_telemetry["AI_ConductivityMS"]["eng_unit"] == "mS/cm"
+            assert st0.plc.analog_telemetry["AI_SupplyTempC"]["eng_unit"] == "°C"
+            runner.set_fault("fault_tank_low_level", True)
+            st_f = runner.tick(2)
+            assert st_f.plc.inputs["I_TankLevelOk"] is False
+        finally:
+            runner.close()

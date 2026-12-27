@@ -1,7 +1,7 @@
-# PLC Studio（v3.2 整合版）— 系統功能架構圖與全流程總覽
+# PLC Studio（v3.5 整合版）— 系統功能架構圖與全流程總覽
 
 > [!IMPORTANT]
-> **單一產品儲存庫 + 嚴格上游唯讀**：`PLC_Virtual_Factory` 已完整收錄 `PLC_ST_Auto` 最新核心（commit `5b055bd` → `vendor/plc_st_auto/`，共 293 檔 / 1.85 MB），全程不修改上游 `PLC_ST_Auto` 內任何檔案。日後上游更新時只需執行 `python scripts/sync_plc_st_auto.py` 即可無痛同步。
+> **單一產品儲存庫 + 嚴格上游唯讀**：`PLC_Virtual_Factory` 已完整收錄 `PLC_ST_Auto` 最新核心（commit `06c947d` → `vendor/plc_st_auto/`，共 299 檔 / 2.02 MB），全程不修改上游 `PLC_ST_Auto` 內任何檔案。日後上游更新時只需執行 `python scripts/sync_plc_st_auto.py` 即可無痛同步。
 
 ---
 
@@ -48,7 +48,7 @@ flowchart TB
         FS["持久化產線套件庫 custom_scenes/&lt;id&gt;/<br/>spec.json · rack.json · program.st · manifest.json<br/>wiring_map.json · physics.py · cell_3d_plugin.js<br/>.versions/vN_時間戳/"]
     end
 
-    subgraph CORE["自包含唯讀核心 (vendor/plc_st_auto · 5b055bd)"]
+    subgraph CORE["自包含唯讀核心 (vendor/plc_st_auto · 06c947d)"]
         VPLC["VirtualPLC (10ms 引擎) · parser · checker<br/>safety_lint · spec (E13) · rack/analog (E11)<br/>rag (E9) · scenario/coverage (E4-E7)<br/>workspace (E8) · export (6 格式) · 40 款 Blender 貼圖"]
     end
 
@@ -111,7 +111,7 @@ flowchart LR
 
 | 領域 | 功能模組 | 狀態 | 核心檔案 |
 | :--- | :--- | :---: | :--- |
-| **核心整合** | `PLC_ST_Auto` 自包含核心同步（`5b055bd`） | ✅ 完成 | `vendor/plc_st_auto/`, `scripts/sync_plc_st_auto.py` |
+| **核心整合** | `PLC_ST_Auto` 自包含核心同步（`06c947d`，299 檔） | ✅ 完成 | `vendor/plc_st_auto/`, `scripts/sync_plc_st_auto.py` |
 | **規格與設計** | E13/E15 控制規格、AI 訪談（TBD 防幻覺）、Hash 簽核 | ✅ 完成（已真實 LLM 驗證） | `spec_service.py`, `spec_generator.py`, `SpecStudioView.tsx` |
 | **規格與設計** | E14 派生資產（點位 CSV / 安全檢核卡 / 情境骨架 / Prompt） | ✅ 完成 | `spec_service.py`, `SpecStudioView.tsx` |
 | **規格與設計** | 6 格式工業匯出（SCL / PLCopen / L5X / GX / Sysmac / ST） | ✅ 完成 | `spec_service.py`（`plc_st.export`） |
@@ -125,6 +125,8 @@ flowchart LR
 | **3D 虛擬試車** | 即時亮燈階梯圖監控（AST 確定性轉繪 · 50 Hz 亮綠燈） | ✅ 完成（已瀏覽器驗證） | `st_to_ladder.py`, `LiveLadderView.tsx` |
 | **3D 虛擬試車** | 互動式數位波形圖與類比趨勢圖（釘選/篩選/凍結/匯出 CSV） | ✅ 完成（已瀏覽器驗證） | `WaveformMonitor.tsx`, `ScenarioRunnerTab.tsx` |
 | **工程閉環** | TIA 修改版反向匯入驗收 & OPC UA/Modbus HIL 點位表 | ✅ 完成（已單元測試驗證） | `import_back.py`, `hil_bridge.py`, `ImportBackTab.tsx` |
-| **後續可擴充** | 視覺化編輯階梯圖 → 確定性轉回 ST（LD → ST） | ⏳ 規劃中 | — |
-| **後續可擴充** | 即時 OPC UA / Modbus TCP Live HIL 連線驅動 3D | ⏳ 規劃中 | `hil_bridge.py` |
-| **後續可擴充** | 大型廠區漫遊模式（Plant Scale Mode） | ⏳ 規劃中 | `skills/threejs-industrial-cell/SKILL.md` |
+| **階梯圖雙向** | 視覺化編輯階梯圖 → 確定性轉回 ST（LD → ST） | ✅ 完成（已瀏覽器驗證） | `ld_to_st.py`, `LadderBuilderTab.tsx` |
+| **Live HIL** | Modbus TCP Live HIL 雙向驅動 + HR 2000 狀態鏡像 + RTT/工程單位波形 | ✅ 完成（已實測驗證） | `modbus_tcp.py`, `modbus_hil_adapter.py`, `WaveformMonitor.tsx` |
+| **長週期協調** | 規格 → 3D 時間縮放協調器（`0.1x..20x` 可逆加速） | ✅ 完成（已實測驗證） | `spec_service.py`, `custom_generator.py`, `sim_runner.py` |
+| **廠區模式** | 大型廠區漫遊模式（Plant Scale Mode） | ✅ 完成（基礎宿主支援） | `Three3DRenderer.ts`, `skills/threejs-industrial-cell/SKILL.md` |
+| **後續可擴充** | 即時 OPC UA Live HIL 連線驅動 3D | ⏳ 規劃中 | `hil_bridge.py` |

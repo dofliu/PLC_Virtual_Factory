@@ -187,6 +187,11 @@ export class Three3DRenderer implements ISceneRenderer {
   private customPluginInstance: CustomCellPluginInstance | null = null;
   private customPickables: THREE.Object3D[] = [];
   private customPluginMaterials: Record<string, THREE.Material> | null = null;
+  private scaleMode: 'cell' | 'plant' = 'cell';
+  private keyLight: THREE.DirectionalLight | null = null;
+  private floorMesh: THREE.Mesh | null = null;
+  private hazardGroup: THREE.Group | null = null;
+  private plantGrid: THREE.GridHelper | null = null;
 
   private toScenePos(x: number, y: number, z: number): THREE.Vector3 {
     return new THREE.Vector3(x - 2.0, z, y);
@@ -259,6 +264,7 @@ export class Three3DRenderer implements ISceneRenderer {
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.radius = 3;
     scene.add(keyLight);
+    this.keyLight = keyLight;
 
     const rimLight = new THREE.DirectionalLight('#c7e2ff', 0.55);
     rimLight.position.set(-4.5, 3.0, -3.5);
@@ -301,22 +307,66 @@ export class Three3DRenderer implements ISceneRenderer {
     this.startLoop();
   }
 
+  private applyScaleMode(mode: 'cell' | 'plant'): void {
+    if (this.scaleMode === mode) return;
+    this.scaleMode = mode;
+    const isPlant = mode === 'plant';
+    if (this.scene) {
+      this.scene.fog = new THREE.Fog('#dfe5ec', isPlant ? 24 : 11, isPlant ? 60 : 26);
+    }
+    if (this.camera) {
+      this.camera.far = isPlant ? 110 : 60;
+      this.camera.updateProjectionMatrix();
+    }
+    if (this.controls) {
+      this.controls.maxDistance = isPlant ? 26.0 : 10.5;
+      this.controls.update();
+    }
+    if (this.keyLight) {
+      const d = isPlant ? 11.5 : 4.2;
+      this.keyLight.shadow.camera.left = -d;
+      this.keyLight.shadow.camera.right = d;
+      this.keyLight.shadow.camera.top = d;
+      this.keyLight.shadow.camera.bottom = -d;
+      this.keyLight.shadow.camera.far = isPlant ? 30 : 16;
+      this.keyLight.shadow.camera.updateProjectionMatrix();
+    }
+    if (this.floorMesh) {
+      const s = isPlant ? 64 / 28 : 1;
+      this.floorMesh.scale.set(s, s, 1);
+    }
+    if (this.hazardGroup) this.hazardGroup.visible = !isPlant;
+    if (this.plantGrid) this.plantGrid.visible = isPlant;
+    this.setCameraPreset('iso');
+  }
+
   setCameraPreset(preset: CameraPreset): void {
+    const isPlant = this.scaleMode === 'plant';
     if (preset === 'iso') {
-      this.targetCamPos = new THREE.Vector3(-1.55, 2.85, 4.35);
-      this.targetOrbit = new THREE.Vector3(0.0, 0.82, 0.02);
+      this.targetCamPos = isPlant
+        ? new THREE.Vector3(-4.2, 6.2, 10.5)
+        : new THREE.Vector3(-1.55, 2.85, 4.35);
+      this.targetOrbit = isPlant
+        ? new THREE.Vector3(0.0, 1.1, 0.0)
+        : new THREE.Vector3(0.0, 0.82, 0.02);
     } else if (preset === 'sorter') {
-      this.targetCamPos = new THREE.Vector3(0.55, 1.55, 1.95);
+      this.targetCamPos = isPlant
+        ? new THREE.Vector3(1.6, 2.6, 4.8)
+        : new THREE.Vector3(0.55, 1.55, 1.95);
       this.targetOrbit = new THREE.Vector3(0.0, 0.88, 0.05);
     } else if (preset === 'cabinet') {
       this.cabinetDoorOpen = true;
       this.targetCamPos = new THREE.Vector3(-1.26, 1.12, 0.22);
       this.targetOrbit = new THREE.Vector3(-1.26, 1.04, -1.04);
     } else if (preset === 'top') {
-      this.targetCamPos = new THREE.Vector3(0.0, 5.4, 0.45);
+      this.targetCamPos = isPlant
+        ? new THREE.Vector3(0.0, 14.0, 0.8)
+        : new THREE.Vector3(0.0, 5.4, 0.45);
       this.targetOrbit = new THREE.Vector3(0.0, 0.82, 0.05);
     } else if (preset === 'side') {
-      this.targetCamPos = new THREE.Vector3(0.0, 1.45, 4.65);
+      this.targetCamPos = isPlant
+        ? new THREE.Vector3(0.0, 3.0, 12.0)
+        : new THREE.Vector3(0.0, 1.45, 4.65);
       this.targetOrbit = new THREE.Vector3(0.0, 0.85, 0.0);
     }
   }
@@ -726,8 +776,17 @@ export class Three3DRenderer implements ISceneRenderer {
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     scene.add(floor);
+    this.floorMesh = floor;
 
-    // Safety perimeter marking around sorting cell
+    // Metric grid visible in Plant Scale Mode
+    const grid = new THREE.GridHelper(32, 32, '#94a3b8', '#cbd5e1');
+    grid.position.y = 0.003;
+    grid.visible = false;
+    scene.add(grid);
+    this.plantGrid = grid;
+
+    // Safety perimeter marking around single-cell stations
+    const hazardGroup = new THREE.Group();
     const hazardMat = new THREE.MeshBasicMaterial({ map: this.createHazardTexture() });
     const stripW = 0.06;
     const minX = -2.65, maxX = 2.95, minZ = -1.25, maxZ = 1.35;
@@ -735,12 +794,14 @@ export class Three3DRenderer implements ISceneRenderer {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), hazardMat);
       m.rotation.x = -Math.PI / 2;
       m.position.set(cx, 0.002, cz);
-      scene.add(m);
+      hazardGroup.add(m);
     };
     addStrip((minX + maxX) / 2, minZ, maxX - minX, stripW);
     addStrip((minX + maxX) / 2, maxZ, maxX - minX, stripW);
     addStrip(minX, (minZ + maxZ) / 2, stripW, maxZ - minZ);
     addStrip(maxX, (minZ + maxZ) / 2, stripW, maxZ - minZ);
+    scene.add(hazardGroup);
+    this.hazardGroup = hazardGroup;
   }
 
   private rebuildConveyorCell(params: ConveyorGeomParams) {
@@ -2320,6 +2381,8 @@ export class Three3DRenderer implements ISceneRenderer {
     const isCustom = Boolean(customUrl);
     const isTank = !isCustom && state.scene_id === 'tank_level';
     const isConveyor = !isCustom && !isTank;
+    const wantScale: 'cell' | 'plant' = state.custom_meta?.scale_mode === 'plant' ? 'plant' : 'cell';
+    this.applyScaleMode(wantScale);
 
     if (this.conveyorCellGroup) this.conveyorCellGroup.visible = isConveyor;
     if (this.tankCellGroup) this.tankCellGroup.visible = isTank;

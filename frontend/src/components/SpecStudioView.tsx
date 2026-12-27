@@ -306,6 +306,12 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
       const r = await fetch(`/api/spec/example/${encodeURIComponent(exampleId)}`);
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || '載入範例失敗');
+      if (typeof d.spec?.requirement === 'string' && d.spec.requirement.trim()) {
+        setRequirement(d.spec.requirement);
+      } else if (typeof d.spec?.project === 'string' && d.spec.project.trim()) {
+        const desc = d.spec?.units?.[0]?.description ? `：${d.spec.units[0].description}` : '';
+        setRequirement(`${d.spec.project}${desc}`);
+      }
       setStCode(d.st_code || '');
       await runSpecCheck(d.spec);
       if (d.st_code) {

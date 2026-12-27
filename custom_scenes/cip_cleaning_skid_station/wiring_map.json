@@ -48,9 +48,9 @@
       "direction": "plant_to_plc",
       "data_type": "BOOL",
       "address": "%I0.4",
-      "contact": "NO",
-      "invert": false,
-      "description": "槽體液位正常"
+      "contact": "NC",
+      "invert": true,
+      "description": "槽體低液位保護 (常閉，正常=TRUE)"
     },
     {
       "plc_tag": "I_FlowOk",

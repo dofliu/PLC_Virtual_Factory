@@ -118,7 +118,13 @@
       "sub": "0 表示正常"
     }
   ],
-  "quick_actions": [],
+  "quick_actions": [
+    {
+      "action": "refill_tanks",
+      "label": "+ 補滿藥水槽",
+      "style": "metal"
+    }
+  ],
   "device_bindings": [
     {
       "id": "clean_water_tank",

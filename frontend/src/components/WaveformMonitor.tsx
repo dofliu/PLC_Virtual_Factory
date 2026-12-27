@@ -67,6 +67,7 @@ function channelStroke(ch: ChannelMeta): string {
     return '#0f5ea8';
   }
   if (ch.kind === 'num') {
+    if (low.includes('rtt')) return '#d97706';
     if (low.includes('temp')) return '#ea580c';
     if (low.includes('press')) return '#0284c7';
     if (low.includes('rpm') || low.includes('speed') || low.includes('vel')) return '#7c3aed';
@@ -309,6 +310,14 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
         ? windowedSamples[n - 1]
         : null;
 
+    const unitMap: Record<string, string> = { HIL_RTT_ms: 'ms' };
+    for (const [k, entry] of Object.entries(state?.plc.analog_telemetry || {})) {
+      if (entry?.eng_unit) unitMap[k] = entry.eng_unit;
+    }
+    for (const hm of state?.custom_meta?.hud_metrics || []) {
+      if (hm?.key && hm?.unit && !unitMap[hm.key]) unitMap[hm.key] = hm.unit;
+    }
+
     // Divider between pinned and unpinned signals
     let lastWasPinned = false;
 
@@ -360,7 +369,7 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
       ctx.fillStyle = badgeColor;
       ctx.font = '700 8.5px "JetBrains Mono", Consolas, monospace';
       ctx.textBaseline = 'middle';
-      const badge = ch.kind === 'enum' ? 'ST' : ch.dir === 'out' ? (ch.kind === 'num' ? 'AQ' : 'DQ') : ch.kind === 'num' ? 'AI' : 'DI';
+      const badge = ch.kind === 'enum' ? 'ST' : ch.name === 'HIL_RTT_ms' ? 'RT' : ch.dir === 'out' ? (ch.kind === 'num' ? 'AQ' : 'DQ') : ch.kind === 'num' ? 'AI' : 'DI';
       ctx.fillText(badge, 8, y + h / 2);
 
       ctx.fillStyle = '#1e293b';
@@ -378,7 +387,9 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
           ctx.fillText(curVal ? '1' : '0', LABEL_COL_W - 8, y + h / 2);
         } else if (typeof curVal === 'number') {
           ctx.fillStyle = channelStroke(ch);
-          ctx.fillText(Math.abs(curVal) >= 100 ? curVal.toFixed(0) : curVal.toFixed(1), LABEL_COL_W - 8, y + h / 2);
+          const numTxt = Math.abs(curVal) >= 100 ? curVal.toFixed(0) : ch.name === 'HIL_RTT_ms' ? curVal.toFixed(2) : curVal.toFixed(1);
+          const u = unitMap[ch.name];
+          ctx.fillText(u && u.length <= 5 ? `${numTxt}${u}` : numTxt, LABEL_COL_W - 8, y + h / 2);
         } else {
           ctx.fillStyle = '#334155';
           const short = String(curVal).split(' ')[0].slice(0, 8);
@@ -549,7 +560,7 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
       ctx.fillText(tagTxt, bx + tw / 2, RULER_H / 2);
       ctx.textAlign = 'left';
     }
-  }, [windowedSamples, laneOffsets, canvasW, hoverX, hoverIdx, pinSet, selectedTag, windowSec, sampleVersion]);
+  }, [windowedSamples, laneOffsets, canvasW, hoverX, hoverIdx, pinSet, selectedTag, windowSec, sampleVersion, state?.plc.analog_telemetry, state?.custom_meta?.hud_metrics]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

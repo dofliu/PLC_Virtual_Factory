@@ -156,6 +156,131 @@ def _count_io(spec: dict[str, Any]) -> dict[str, int]:
     return counts
 
 
+def _extract_analog_scale(text: str) -> tuple[list[float], str] | None:
+    """Parse engineering range & unit from comments like '0-100 mS/cm', '0..100°C', '0–10 bar'."""
+    if not text:
+        return None
+    m = re.search(
+        r"(-?\d+(?:\.\d+)?)\s*(?:\.\.|…|–|—|~|～|-|to)\s*(-?\d+(?:\.\d+)?)\s*(mS/cm|µS/cm|°C|degC|bar|kPa|MPa|rpm|RPM|m³/h|L/min|m/s|MW|kW|Hz|%|mm|cm|m)?",
+        text,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    lo, hi = float(m.group(1)), float(m.group(2))
+    if hi <= lo:
+        return None
+    unit = (m.group(3) or "").strip()
+    if unit.lower() == "degc":
+        unit = "°C"
+    lo_out: int | float = int(lo) if lo.is_integer() else lo
+    hi_out: int | float = int(hi) if hi.is_integer() else hi
+    return [lo_out, hi_out], unit
+
+
+def _enrich_rack_analog_scales(cfg: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+    """Propagate engineering scale/unit from spec analog I/O comments onto rack slot analog dicts."""
+    slots = cfg.get("slots")
+    if not isinstance(slots, dict):
+        return cfg
+    ai_points: list[dict[str, Any]] = []
+    aq_points: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for u in spec.get("units") or []:
+        for r in u.get("io") or []:
+            nm = str(r.get("name") or "").strip()
+            if not nm or nm.lower() in seen:
+                continue
+            dtype = str(r.get("type") or "").upper()
+            addr = str(r.get("address") or "").upper()
+            kind = str(r.get("kind") or "").upper()
+            is_analog = dtype in ("INT", "UINT", "DINT", "REAL", "LREAL", "WORD") or kind in ("AI", "AQ") or "%IW" in addr or "%QW" in addr
+            if not is_analog:
+                continue
+            seen.add(nm.lower())
+            direction = str(r.get("direction") or "").upper()
+            if kind == "AQ" or direction in ("OUT", "OUTPUT") or "%QW" in addr:
+                aq_points.append(r)
+            else:
+                ai_points.append(r)
+
+    def _apply_list(points: list[dict[str, Any]], kind: str) -> None:
+        if not points:
+            return
+        pt_idx = 0
+        for slot_k in sorted(slots.keys(), key=lambda x: int(x) if str(x).isdigit() else 99):
+            slot_val = slots[slot_k]
+            model_name = str(slot_val.get("model") if isinstance(slot_val, dict) else slot_val)
+            if (kind == "AI" and ("1231" in model_name or "1234" in model_name)) or (
+                kind == "AQ" and ("1232" in model_name or "1234" in model_name)
+            ):
+                if isinstance(slot_val, str):
+                    slot_val = {"model": slot_val, "analog": {}}
+                    slots[slot_k] = slot_val
+                analog_map = slot_val.setdefault("analog", {})
+                cap = 8 if "AI8" in model_name else 4 if ("AI4" in model_name or "AQ4" in model_name) else 2
+                for ch_i in range(cap):
+                    if pt_idx >= len(points):
+                        break
+                    pt = points[pt_idx]
+                    pt_idx += 1
+                    parsed = _extract_analog_scale(str(pt.get("comment") or ""))
+                    ch_key = f"{kind}.{ch_i}"
+                    entry = dict(analog_map.get(ch_key) or {"range": "4-20mA"})
+                    entry.setdefault("range", "4-20mA")
+                    if parsed:
+                        entry["scale"], unit_s = parsed
+                        if unit_s:
+                            entry["unit"] = unit_s
+                    if pt.get("comment"):
+                        entry["note"] = str(pt["comment"])
+                    analog_map[ch_key] = entry
+
+    _apply_list(ai_points, "AI")
+    _apply_list(aq_points, "AQ")
+    return cfg
+
+
+def check_spec_timing_conflicts(spec: dict[str, Any]) -> list[dict[str, str]]:
+    """Deterministically detect contradictory duration/timeout constants inside each unit."""
+    warnings: list[dict[str, str]] = []
+    for u in spec.get("units") or []:
+        un = str(u.get("name") or "")
+        by_name: dict[str, float] = {}
+        for t in u.get("timeouts") or []:
+            nm = str(t.get("name") or "").strip().upper()
+            sec = t.get("seconds")
+            if nm and not isinstance(sec, bool) and isinstance(sec, (int, float)) and float(sec) > 0:
+                by_name[nm] = float(sec)
+        for nm, val in by_name.items():
+            if nm.endswith("_TIME"):
+                prefix = nm[: -len("_TIME")]
+                to_key = f"{prefix}_TIMEOUT"
+                if to_key in by_name and val > by_name[to_key]:
+                    warnings.append(
+                        {
+                            "severity": "warning",
+                            "unit": un,
+                            "item": f"timeout {to_key}",
+                            "msg": f"時序矛盾：{nm} ({val:g}s) 大於 {to_key} ({by_name[to_key]:g}s)，正常運轉必觸發逾時警報",
+                        }
+                    )
+                # Detect heat-up + contact duration exceeding phase timeout (e.g. CAUSTIC_WASH_TIME + HEAT_UP_TIMEOUT > CAUSTIC_WASH_TIMEOUT)
+                if to_key in by_name:
+                    heat_val = by_name.get("HEAT_UP_TIMEOUT") or by_name.get(f"{prefix}_HEAT_TIMEOUT")
+                    if heat_val and ("WASH" in prefix or "HEAT" in prefix or "COOK" in prefix or "MIX" in prefix):
+                        if (val + heat_val) > by_name[to_key]:
+                            warnings.append(
+                                {
+                                    "severity": "warning",
+                                    "unit": un,
+                                    "item": f"timeout {to_key}",
+                                    "msg": f"時序風險：升溫逾時 ({heat_val:g}s) + {nm} ({val:g}s) = {val + heat_val:g}s 超過 {to_key} ({by_name[to_key]:g}s)，請確認起算點",
+                                }
+                            )
+    return warnings
+
+
 def recommend_rack_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
     """Deterministically recommend an S7-1200 rack configuration from spec I/O counts.
 
@@ -166,10 +291,10 @@ def recommend_rack_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
     plan = spec.get("plan") if isinstance(spec.get("plan"), dict) else None
     planned_rack = plan.get("rack") if isinstance(plan, dict) and isinstance(plan.get("rack"), dict) else None
     if planned_rack and planned_rack.get("cpu"):
-        flat_slots: dict[str, str] = {}
+        flat_slots: dict[str, Any] = {}
         for slot_k, mod_v in (planned_rack.get("slots") or {}).items():
             if isinstance(mod_v, dict):
-                flat_slots[str(slot_k)] = str(mod_v.get("model") or "")
+                flat_slots[str(slot_k)] = dict(mod_v)
             else:
                 flat_slots[str(slot_k)] = str(mod_v)
         cfg: dict[str, Any] = {
@@ -178,6 +303,7 @@ def recommend_rack_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "slots": flat_slots,
             "io_summary": io_counts,
         }
+        _enrich_rack_analog_scales(cfg, spec)
         if plan.get("rack_notes"):
             cfg["rack_notes"] = list(plan["rack_notes"])
         if plan.get("io_with_spare"):
@@ -252,6 +378,7 @@ def recommend_rack_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
         "slots": slots,
         "io_summary": io_counts,
     }
+    _enrich_rack_analog_scales(cfg, spec)
     return cfg
 
 
@@ -316,13 +443,14 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
     report = sp.spec_check(spec)
     state, msg = sp.signoff_state(spec)
     draft_meta = spec.get("draft") if isinstance(spec.get("draft"), dict) else {}
+    issues = list(report.get("issues", [])) + check_spec_timing_conflicts(spec)
     return {
         "spec": spec,
         "spec_hash": sp.spec_hash(spec),
         "percent": report.get("percent", 0.0),
         "filled": report.get("filled", 0),
         "total": report.get("total", 0),
-        "issues": report.get("issues", []),
+        "issues": issues,
         "signoff_state": state,
         "signoff_message": msg,
         "recommended_rack": recommend_rack_from_spec(spec),

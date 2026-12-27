@@ -209,6 +209,7 @@ def _normalize_manifest(
         manifest["recommended_time_scale"] = max(1.0, min(20.0, float(manifest["recommended_time_scale"])))
     if manifest.get("estimated_cycle_s") is not None:
         manifest["estimated_cycle_s"] = max(0.0, float(manifest["estimated_cycle_s"]))
+    manifest["scale_mode"] = "plant" if str(manifest.get("scale_mode") or "").lower() == "plant" else "cell"
     return manifest
 
 
@@ -242,7 +243,12 @@ def _check_st_anti_patterns(st_code: str) -> list[str]:
     return errs
 
 
-def _verify_stage1(st_code: str, wiring_dict: dict[str, Any], scene_id: str) -> tuple[WiringMap, list[str]]:
+def _verify_stage1(
+    st_code: str,
+    wiring_dict: dict[str, Any],
+    scene_id: str,
+    control_spec: dict[str, Any] | None = None,
+) -> tuple[WiringMap, list[str]]:
     """Verify ST with read-only PLC_ST_Auto checker & verify 100% wiring binding match."""
     errors: list[str] = []
     if not st_code.strip() or "PROGRAM" not in st_code.upper():
@@ -297,6 +303,28 @@ def _verify_stage1(st_code: str, wiring_dict: dict[str, Any], scene_id: str) -> 
             "wiring_map.entries 必須將 ST 的啟動按鈕輸入（例如 I_StartPB / StartButton / start_pb）"
             "映射至 `plant_signal: \"panel.start_pb\"`，否則 OP-01 啟動按鈕無法啟動自動循環！"
         )
+
+    # Cross-check NO/NC polarity against control_spec when provided
+    if control_spec:
+        spec_contacts: dict[str, str] = {}
+        for u in control_spec.get("units") or []:
+            for r in u.get("io") or []:
+                nm = str(r.get("name") or "").strip().lower()
+                ct = str(r.get("contact") or "").strip().upper()
+                if nm and ct in ("NO", "NC") and str(r.get("type") or "BOOL").upper() == "BOOL":
+                    spec_contacts[nm] = ct
+        for e in wmap.entries:
+            if e.direction != "plant_to_plc" or e.data_type != "BOOL":
+                continue
+            want_ct = spec_contacts.get(e.plc_tag.lower())
+            if not want_ct:
+                continue
+            want_inv = want_ct == "NC"
+            if e.contact != want_ct or bool(e.invert) != want_inv:
+                errors.append(
+                    f"接點極性與控制規格不符：`{e.plc_tag}` 在規格中為 `{want_ct}`，"
+                    f"但 wiring_map 設為 contact=`{e.contact}`, invert=`{e.invert}`（NC 必須設 invert=true、NO 設 invert=false）。"
+                )
 
     return wmap, errors
 
@@ -760,12 +788,18 @@ def generate_custom_production_line(
     has_user_st = bool(user_st_code and user_st_code.strip())
     spec_prompt_block = ""
     if control_spec:
-        from ..spec_studio.spec_service import recommend_rack_from_spec, spec_to_prompt_block
+        from ..spec_studio.spec_service import (
+            _enrich_rack_analog_scales,
+            recommend_rack_from_spec,
+            spec_to_prompt_block,
+        )
 
         spec_prompt_block = spec_to_prompt_block(control_spec)
         if not rack_config:
             rec = recommend_rack_from_spec(control_spec)
             rack_config = {k: v for k, v in rec.items() if k in ("catalog", "name", "note", "cpu", "sb", "slots")}
+        else:
+            rack_config = _enrich_rack_analog_scales(dict(rack_config), control_spec)
         emit(
             "stage1a",
             6,
@@ -955,7 +989,7 @@ def generate_custom_production_line(
                 rack_config=rack_config,
             )
             wiring_raw = parsed.get("wiring_map") or {}
-            wmap, stage1b_errors = _verify_stage1(st_code, wiring_raw, scene_id)
+            wmap, stage1b_errors = _verify_stage1(st_code, wiring_raw, scene_id, control_spec=control_spec)
             if not stage1b_errors:
                 wiring_map = wmap
                 break

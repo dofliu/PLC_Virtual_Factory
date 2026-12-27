@@ -66,11 +66,25 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
     const values: Record<string, boolean | number | string> = {
       STATE: stateLbl,
     };
+    const analogTel = state.plc.analog_telemetry || {};
     for (const [k, v] of Object.entries(state.plc.inputs || {})) {
-      if (typeof v === 'boolean' || typeof v === 'number') values[k] = v;
+      if (typeof v === 'boolean') {
+        values[k] = v;
+      } else if (typeof v === 'number') {
+        const eng = analogTel[k]?.eng;
+        values[k] = typeof eng === 'number' && Number.isFinite(eng) ? eng : v;
+      }
     }
     for (const [k, v] of Object.entries(state.plc.outputs || {})) {
-      if (typeof v === 'boolean' || typeof v === 'number') values[k] = v;
+      if (typeof v === 'boolean') {
+        values[k] = v;
+      } else if (typeof v === 'number') {
+        const eng = analogTel[k]?.eng;
+        values[k] = typeof eng === 'number' && Number.isFinite(eng) ? eng : v;
+      }
+    }
+    if (state.sim.adapter_mode === 'modbus_hil' && typeof state.sim.hil_status?.rtt_ms === 'number') {
+      values.HIL_RTT_ms = state.sim.hil_status.rtt_ms;
     }
     wfSamplesRef.current.push({ t_s, values });
     if (wfSamplesRef.current.length > MAX_WF_SAMPLES) {

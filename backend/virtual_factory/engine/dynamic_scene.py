@@ -107,6 +107,7 @@ class DynamicCustomScene(BaseScene):
             "device_bindings": self.manifest.get("device_bindings", []),
             "recommended_time_scale": float(self.manifest.get("recommended_time_scale") or 1.0),
             "estimated_cycle_s": float(self.manifest.get("estimated_cycle_s") or 0.0),
+            "scale_mode": "plant" if str(self.manifest.get("scale_mode") or "").lower() == "plant" else "cell",
         }
 
     def default_rack_config(self) -> dict[str, Any] | None:

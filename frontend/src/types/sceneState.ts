@@ -234,6 +234,7 @@ export interface CustomSceneMeta {
   quick_actions?: CustomQuickAction[];
   recommended_time_scale?: number;
   estimated_cycle_s?: number;
+  scale_mode?: 'cell' | 'plant';
   device_bindings?: Array<{
     id: string;
     label: string;

@@ -268,7 +268,7 @@ class CustomPhysicsScene(DynamicCustomScene):
             supply_temp = 120.0
 
         return {
-            "sensor.tank_level_ok": not self.is_fault("fault_tank_low_level"),
+            "sensor.tank_level_ok": self.is_fault("fault_tank_low_level"),
             "sensor.supply_flow_ok": self.flow > 0.4,
             "sensor.conductivity_ms": round(conductivity, 2),
             "sensor.supply_temp_c": round(supply_temp, 2),
@@ -281,7 +281,7 @@ class CustomPhysicsScene(DynamicCustomScene):
         return {
             "conductivity_ms": sensors["sensor.conductivity_ms"],
             "supply_temp_c": sensors["sensor.supply_temp_c"],
-            "tank_level_ok": sensors["sensor.tank_level_ok"],
+            "tank_level_ok": not low_level,
             "supply_flow_ok": sensors["sensor.supply_flow_ok"],
             "caustic_tank_temp_c": round(self.caustic_temp, 2),
             "flow_pct": round(self.flow * 100.0, 2),
