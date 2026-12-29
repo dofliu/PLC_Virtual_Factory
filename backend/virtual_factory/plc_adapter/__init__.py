@@ -7,6 +7,7 @@ from .direct_adapter import DirectPLCAdapter
 from .http_adapter import HttpPLCAdapter
 from .modbus_hil_adapter import ModbusHilPLCAdapter, VirtualPLCModbusGateway
 from .modbus_tcp import ModbusTCPError
+from .opcua_hil_adapter import OpcUaHilPLCAdapter, VirtualPLCOpcUaGateway
 
 __all__ = [
     "BasePLCAdapter",
@@ -16,9 +17,11 @@ __all__ = [
     "IOVariableMeta",
     "ModbusHilPLCAdapter",
     "ModbusTCPError",
+    "OpcUaHilPLCAdapter",
     "PLCAdapterError",
     "PLCStepResult",
     "VirtualPLCModbusGateway",
+    "VirtualPLCOpcUaGateway",
     "create_adapter",
 ]
 
@@ -42,6 +45,14 @@ def create_adapter(
             wiring_map=kwargs.get("wiring_map"),
             scene_id=str(kwargs.get("scene_id") or "conveyor_sorting"),
         )
+    if mode_norm == "opcua_hil":
+        return OpcUaHilPLCAdapter(
+            endpoint_url=str(kwargs.get("opcua_endpoint") or "opc.tcp://127.0.0.1:4840"),
+            hil_mode=str(kwargs.get("hil_mode") or "control"),
+            namespace_index=int(kwargs.get("opcua_ns") or 3),
+            wiring_map=kwargs.get("wiring_map"),
+            scene_id=str(kwargs.get("scene_id") or "conveyor_sorting"),
+        )
     raise PLCAdapterError(
-        f"Unsupported PLC adapter mode: {mode!r} (expected 'direct', 'http', or 'modbus_hil')"
+        f"Unsupported PLC adapter mode: {mode!r} (expected 'direct', 'http', 'modbus_hil', or 'opcua_hil')"
     )

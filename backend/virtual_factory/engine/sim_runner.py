@@ -250,7 +250,7 @@ class SimulationRunner:
             )
             mode_val = (
                 self.adapter.mode
-                if self.adapter.mode in ("direct", "http", "modbus_hil")
+                if self.adapter.mode in ("direct", "http", "modbus_hil", "opcua_hil")
                 else "direct"
             )
 

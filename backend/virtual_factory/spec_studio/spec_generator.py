@@ -172,7 +172,7 @@ _ST_FROM_SPEC_SYSTEM = """你是資深 Siemens S7-1200 / IEC 61131-3 ST 工程�
 強制規則：
 1. 只輸出一個 ```st ... ``` 程式碼區塊，必須包含 `PROGRAM <UnitName> ... END_PROGRAM`。
 2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單：`direction=IN`（包含 `%IW` 類比輸入）一律宣告於 `VAR_INPUT`，`direction=OUT` 一律宣告於 `VAR_OUTPUT`，不可降格為區域 `VAR`。若規格中某點位型別為 `REAL`（32-bit）而機架配置為 16-bit `%IW`/`%QW` 位址，請保留 `REAL` 型別於 `VAR_INPUT`/`VAR_OUTPUT` 並**省略 `AT %IW`/`AT %QW`**（不可寫 `REAL AT %IW112`）。
-3. **所有 setpoints / timeouts** 必須宣告為 `VAR CONSTANT` 並使用規格確切數值（若標為 TBD，使用保守安全預設值並於註解註記 `(* TBD *)`）。
+3. **所有 setpoints / timeouts** 必須宣告為 `VAR CONSTANT` 並使用規格確切數值（若標為 TBD，使用保守安全預設值並於註解註記 `TBD`，切勿在 `(* ... *)` 內再寫入 `(* TBD *)`）。
 4. **接點極性絕對不可寫反**：NC 接點（如 `I_EStopOk`, `I_StopOk`, `overflow_ok`）為 `FALSE` 時代表觸發/斷線/停機；運轉自保持條件寫 `AND I_EStopOk`，停止分支寫 `IF NOT I_EStopOk THEN ...`。
 5. 每個獨立延時步驟必須使用獨立的 `TON` 實例，且**所有 `TON` / `CTU` / `R_TRIG` 呼叫必須放在 `IF`/`CASE` 分支之外**（確保每掃描週期都被執行，避免 `safety:` 警告）。
 6. 禁止對 `safety=hardwired` 的輸出寫入。
@@ -190,15 +190,53 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(raw)
 
 
+def _sanitize_nested_st_comments(code: str) -> str:
+    """Flatten nested `(* ... (* ... *) ... *)` comments for IEC 61131-3 lexers."""
+    out: list[str] = []
+    i = 0
+    n = len(code)
+    depth = 0
+    in_str = False
+    while i < n:
+        ch = code[i]
+        nxt = code[i : i + 2]
+        if depth == 0 and ch == "'":
+            in_str = not in_str
+            out.append(ch)
+            i += 1
+            continue
+        if not in_str and nxt == "(*":
+            if depth == 0:
+                out.append("(*")
+            else:
+                out.append("[")
+            depth += 1
+            i += 2
+            continue
+        if not in_str and nxt == "*)" and depth > 0:
+            depth -= 1
+            if depth == 0:
+                out.append("*)")
+            else:
+                out.append("]")
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    if depth > 0:
+        out.append("*)")
+    return "".join(out)
+
+
 def _extract_st(text: str) -> str:
     blocks = re.findall(r"```[a-zA-Z0-9_-]*\s*([\s\S]*?)```", text)
     for b in blocks:
         if "PROGRAM" in b.upper() and "END_PROGRAM" in b.upper():
-            return b.strip()
+            return _sanitize_nested_st_comments(b.strip())
     raw = text.strip()
     if "PROGRAM" in raw.upper() and "END_PROGRAM" in raw.upper():
-        return raw
-    return blocks[0].strip() if blocks else raw
+        return _sanitize_nested_st_comments(raw)
+    return _sanitize_nested_st_comments(blocks[0].strip() if blocks else raw)
 
 
 def _enforce_tbd_sources(spec: dict[str, Any]) -> dict[str, Any]:

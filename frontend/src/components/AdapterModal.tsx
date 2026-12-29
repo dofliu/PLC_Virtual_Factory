@@ -4,7 +4,7 @@ import { IconClose } from './Icons';
 
 interface AdapterModalProps {
   open: boolean;
-  currentMode: 'direct' | 'http' | 'modbus_hil';
+  currentMode: 'direct' | 'http' | 'modbus_hil' | 'opcua_hil';
   hilStatus?: HilStatusInfo | null;
   onClose: () => void;
   onSwitched: () => void;
@@ -17,13 +17,16 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
   onClose,
   onSwitched,
 }) => {
-  const [mode, setMode] = useState<'direct' | 'http' | 'modbus_hil'>(currentMode);
+  const [mode, setMode] = useState<'direct' | 'http' | 'modbus_hil' | 'opcua_hil'>(currentMode);
   const [httpUrl, setHttpUrl] = useState('http://127.0.0.1:8765');
   const [modbusHost, setModbusHost] = useState('127.0.0.1');
   const [modbusPort, setModbusPort] = useState(502);
   const [modbusUnitId, setModbusUnitId] = useState(1);
+  const [opcuaEndpoint, setOpcuaEndpoint] = useState('opc.tcp://127.0.0.1:4840');
+  const [opcuaNs, setOpcuaNs] = useState(3);
   const [hilMode, setHilMode] = useState<'control' | 'monitor'>('control');
   const [gwInfo, setGwInfo] = useState<{ running: boolean; host?: string; port?: number; cycles?: number; tag_count?: number } | null>(null);
+  const [opcuaGwInfo, setOpcuaGwInfo] = useState<{ running: boolean; endpoint_url?: string; namespace_index?: number; cycles?: number; tag_count?: number } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [msgKind, setMsgKind] = useState<'ok' | 'err'>('ok');
   const [busy, setBusy] = useState(false);
@@ -32,9 +35,14 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
     if (!open) return;
     setMode(currentMode);
     if (hilStatus) {
-      setModbusHost(hilStatus.host || '127.0.0.1');
-      setModbusPort(hilStatus.port || 502);
-      setModbusUnitId(hilStatus.unit_id ?? 1);
+      if (hilStatus.protocol === 'opcua' && hilStatus.endpoint_url) {
+        setOpcuaEndpoint(hilStatus.endpoint_url);
+        setOpcuaNs(hilStatus.unit_id ?? 3);
+      } else {
+        setModbusHost(hilStatus.host || '127.0.0.1');
+        setModbusPort(hilStatus.port || 502);
+        setModbusUnitId(hilStatus.unit_id ?? 1);
+      }
       setHilMode(hilStatus.hil_mode || 'control');
     }
     fetch('/api/hil/status')
@@ -45,6 +53,13 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
           if (d.test_gateway.running && d.test_gateway.port && !hilStatus) {
             setModbusHost(d.test_gateway.host || '127.0.0.1');
             setModbusPort(d.test_gateway.port);
+          }
+        }
+        if (d?.opcua_gateway) {
+          setOpcuaGwInfo(d.opcua_gateway);
+          if (d.opcua_gateway.running && d.opcua_gateway.endpoint_url && !hilStatus) {
+            setOpcuaEndpoint(d.opcua_gateway.endpoint_url);
+            setOpcuaNs(d.opcua_gateway.namespace_index ?? 3);
           }
         }
       })
@@ -82,6 +97,35 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
     }
   };
 
+  const startOpcUaTestGateway = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch('/api/hil/opcua_gateway/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host: '127.0.0.1', port: 0 }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMsgKind('err');
+        setMsg(`啟動 OPC UA 閘道失敗：${data.detail || res.statusText}`);
+      } else {
+        setOpcuaGwInfo(data.gateway);
+        setOpcuaEndpoint(data.gateway.endpoint_url);
+        setOpcuaNs(data.gateway.namespace_index ?? 3);
+        setMode('opcua_hil');
+        setMsgKind('ok');
+        setMsg(`已啟動本機 VirtualPLC OPC UA 閘道 (${data.gateway.endpoint_url})，可直接套用連線！`);
+      }
+    } catch (e) {
+      setMsgKind('err');
+      setMsg(`啟動錯誤：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const apply = async () => {
     setBusy(true);
     setMsg(null);
@@ -95,6 +139,8 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
           modbus_host: modbusHost,
           modbus_port: Number(modbusPort) || 502,
           modbus_unit_id: Number(modbusUnitId) || 1,
+          opcua_endpoint: opcuaEndpoint,
+          opcua_ns: Number(opcuaNs) || 3,
           hil_mode: hilMode,
         }),
       });
@@ -105,7 +151,9 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
       } else {
         setMsgKind('ok');
         const label =
-          mode === 'modbus_hil'
+          mode === 'opcua_hil'
+            ? `OPC UA HIL (${opcuaEndpoint} · ${hilMode === 'control' ? '雙向閉環' : '唯讀監聽'})`
+            : mode === 'modbus_hil'
             ? `Modbus TCP HIL (${modbusHost}:${modbusPort} · ${hilMode === 'control' ? '雙向閉環' : '唯讀監聽'})`
             : mode.toUpperCase();
         setMsg(`已切換至 ${label}`);
@@ -125,7 +173,7 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
         <div className="dialog-head">
           <div>
             <h3>PLCAdapter 與即時 HIL 連線設定</h3>
-            <p className="dialog-sub">支援本機 VirtualPLC、HTTP API 與即時 Modbus TCP 硬體在環 (HIL)</p>
+            <p className="dialog-sub">支援本機 VirtualPLC、HTTP API、即時 Modbus TCP 與 OPC UA 硬體在環 (HIL)</p>
           </div>
           <button className="icon-close" onClick={onClose} aria-label="關閉">
             <IconClose size={16} />
@@ -266,7 +314,7 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
                 )}
               </div>
 
-              {hilStatus && (
+              {hilStatus && hilStatus.protocol !== 'opcua' && (
                 <div
                   style={{
                     fontSize: 11,
@@ -290,6 +338,123 @@ export const AdapterModal: React.FC<AdapterModalProps> = ({
                     {hilStatus.telemetry_synced
                       ? `同步中 (state=${hilStatus.remote_state_raw ?? 0}, alarm=${hilStatus.remote_alarm_code ?? 0}, cyc=${hilStatus.remote_cycle_count ?? 0})`
                       : '未偵測（相容標準從站）'}
+                    {hilStatus.hil_mode === 'monitor' && ` · 輸出差異數 ${hilStatus.mismatch_count}`}
+                  </div>
+                  {hilStatus.last_error && <div>錯誤：{hilStatus.last_error}</div>}
+                </div>
+              )}
+            </div>
+          )}
+
+          <label className={`radio-opt ${mode === 'opcua_hil' ? 'selected' : ''}`}>
+            <input
+              type="radio"
+              name="adapter"
+              checked={mode === 'opcua_hil'}
+              onChange={() => setMode('opcua_hil')}
+            />
+            <div>
+              <div className="opt-title">OpcUaHilPLCAdapter（即時 OPC UA HIL 連線）</div>
+              <div className="opt-desc">
+                依標準 NodeID（ns=3;s="&lt;scene&gt;"."&lt;tag&gt;"）雙向讀寫 S7-1200 / CODESYS OPC UA Server 或本機測試閘道。
+              </div>
+            </div>
+          </label>
+
+          {mode === 'opcua_hil' && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                border: '1px solid #c7d2fe',
+                background: '#eef2ff',
+                color: '#0f172a',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                overflow: 'hidden',
+              }}
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: '3fr 0.8fr', gap: 8 }}>
+                <label className="field-stack" style={{ minWidth: 0 }}>
+                  <span>OPC UA Endpoint URL</span>
+                  <input
+                    type="text"
+                    className="std-input"
+                    style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
+                    value={opcuaEndpoint}
+                    onChange={(e) => setOpcuaEndpoint(e.target.value)}
+                  />
+                </label>
+                <label className="field-stack" style={{ minWidth: 0 }}>
+                  <span>Namespace</span>
+                  <input
+                    type="number"
+                    className="std-input"
+                    style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
+                    value={opcuaNs}
+                    onChange={(e) => setOpcuaNs(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, flexWrap: 'wrap' }}>
+                <span style={{ color: '#475569', fontWeight: 600 }}>HIL 同步模式：</span>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: '#0f172a' }}>
+                  <input
+                    type="radio"
+                    name="opcuaHilMode"
+                    checked={hilMode === 'control'}
+                    onChange={() => setHilMode('control')}
+                  />
+                  <span>雙向閉環接管 (Control)</span>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: '#0f172a' }}>
+                  <input
+                    type="radio"
+                    name="opcuaHilMode"
+                    checked={hilMode === 'monitor'}
+                    onChange={() => setHilMode('monitor')}
+                  />
+                  <span>唯讀監聽比對 (Monitor)</span>
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="dlg-btn" onClick={startOpcUaTestGateway} disabled={busy}>
+                  啟動本機測試 OPC UA PLC 閘道
+                </button>
+                {opcuaGwInfo?.running && (
+                  <span style={{ fontSize: 11, color: '#4338ca', fontWeight: 600 }}>
+                    閘道運行中：{opcuaGwInfo.endpoint_url}（{opcuaGwInfo.tag_count} 點 · ns={opcuaGwInfo.namespace_index}）
+                  </span>
+                )}
+              </div>
+
+              {hilStatus && hilStatus.protocol === 'opcua' && (
+                <div
+                  style={{
+                    fontSize: 11,
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    background: hilStatus.connected ? '#ecfdf5' : '#fef2f2',
+                    border: `1px solid ${hilStatus.connected ? '#a7f3d0' : '#fecaca'}`,
+                    color: hilStatus.connected ? '#065f46' : '#991b1b',
+                    fontWeight: 600,
+                    lineHeight: 1.55,
+                  }}
+                >
+                  <div>
+                    狀態：{hilStatus.connected ? '已連線' : '未連線'} · RTT {hilStatus.rtt_ms} ms
+                    {typeof hilStatus.rtt_avg_ms === 'number' && hilStatus.rtt_avg_ms > 0
+                      ? ` (min ${hilStatus.rtt_min_ms ?? 0} / avg ${hilStatus.rtt_avg_ms} / max ${hilStatus.rtt_max_ms ?? 0} ms)`
+                      : ''}
+                  </div>
+                  <div>
+                    封包：TX {hilStatus.tx_packets} / RX {hilStatus.rx_packets} · 狀態鏡像：
+                    {hilStatus.telemetry_synced
+                      ? `同步中 (state=${hilStatus.remote_state_raw ?? 0}, alarm=${hilStatus.remote_alarm_code ?? 0}, cyc=${hilStatus.remote_cycle_count ?? 0})`
+                      : '未偵測（相容標準 OPC UA Server）'}
                     {hilStatus.hil_mode === 'monitor' && ` · 輸出差異數 ${hilStatus.mismatch_count}`}
                   </div>
                   {hilStatus.last_error && <div>錯誤：{hilStatus.last_error}</div>}

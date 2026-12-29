@@ -1,10 +1,10 @@
 {
   "upstream_repo": "dofliu/PLC_ST_Auto",
-  "upstream_commit": "06c947d152e2aeeda3e62b05f434ebc50ac69026",
-  "upstream_short_commit": "06c947d",
-  "upstream_subject": "E15: AI spec interview (spec draft / refine) with deterministic source checks (#117)",
-  "upstream_date": "2026-12-21T21:31:54Z",
-  "synced_at": "2026-12-22T19:00:49.889945+00:00",
-  "file_count": 299,
-  "total_bytes": 2016638
+  "upstream_commit": "99f35a1845e8757a3cbe76b56fb4772fb3320ca3",
+  "upstream_short_commit": "99f35a1",
+  "upstream_subject": "QA1: warn about BOOLs that are always FALSE and branches that never run (#129)",
+  "upstream_date": "2026-12-28T21:04:06Z",
+  "synced_at": "2026-12-29T05:44:50.379758+00:00",
+  "file_count": 305,
+  "total_bytes": 2570968
 }

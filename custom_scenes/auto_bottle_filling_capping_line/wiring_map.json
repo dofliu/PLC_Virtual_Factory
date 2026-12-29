@@ -1,0 +1,266 @@
+{
+  "scene_id": "auto_bottle_filling_capping_line",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "控制盤啟動按鈕 (NO)"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "控制盤停止按鈕 (NC 常閉正常為 TRUE)"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "異常復歸按鈕 (NO)"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停安全迴路 (NC 常閉正常為 TRUE)"
+    },
+    {
+      "plc_tag": "I_BottleAtFill",
+      "plant_signal": "sensor.bottle_at_fill",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "灌裝工位瓶身到位光電感測器 (NO)"
+    },
+    {
+      "plc_tag": "I_BottleAtCap",
+      "plant_signal": "sensor.bottle_at_cap",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "旋蓋工位瓶身到位光電感測器 (NO)"
+    },
+    {
+      "plc_tag": "I_ExitSensor",
+      "plant_signal": "sensor.exit_sensor",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "輸送帶出口良品計數光電感測器 (NO)"
+    },
+    {
+      "plc_tag": "I_CapUpLS",
+      "plant_signal": "sensor.cap_up_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "旋蓋壓頭氣缸上限位磁性開關 (NO)"
+    },
+    {
+      "plc_tag": "I_CapDownLS",
+      "plant_signal": "sensor.cap_down_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "旋蓋壓頭氣缸下限位磁性開關 (NO)"
+    },
+    {
+      "plc_tag": "I_TankLevelLow",
+      "plant_signal": "fault.tank_level_low",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "原液儲槽液位過低警報浮球開關 (NO，過低時 TRUE)"
+    },
+    {
+      "plc_tag": "I_FaultTest",
+      "plant_signal": "fault.cap_overflow_fault",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%IX1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "缺蓋/溢液故障測試輸入信號 (NO)"
+    },
+    {
+      "plc_tag": "AI_TankLevelPct",
+      "plant_signal": "sensor.tank_level_pct",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW64",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1231 Ch0 原液槽液位百分比工程量 (0.0~100.0 %)"
+    },
+    {
+      "plc_tag": "AI_FillFlowLpm",
+      "plant_signal": "sensor.fill_flow_lpm",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW68",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "SM 1231 Ch1 灌裝管路即時流量工程量 (0.0~20.0 L/min)"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈塔綠燈 (自動運行中)"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈塔黃燈 (待機準備)"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈塔紅燈 (故障閃爍)"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈塔警報蜂鳴器"
+    },
+    {
+      "plc_tag": "Q_ConveyorMotor",
+      "plant_signal": "actuator.conveyor_motor",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "不鏽鋼輸送帶驅動馬達接觸器"
+    },
+    {
+      "plc_tag": "Q_FillValve",
+      "plant_signal": "actuator.fill_valve",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "龍門式不鏽鋼定量灌裝電磁閥"
+    },
+    {
+      "plc_tag": "Q_CapPressDown",
+      "plant_signal": "actuator.cap_press_down",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "旋蓋壓頭氣缸下壓電磁閥"
+    },
+    {
+      "plc_tag": "Q_CapSpinMotor",
+      "plant_signal": "actuator.cap_spin_motor",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "旋蓋頭旋轉鎖蓋伺服/直流馬達"
+    },
+    {
+      "plc_tag": "Q_GreenLamp",
+      "plant_signal": "actuator.panel_green_lamp",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX8.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "控制櫃面板運行綠燈 (SM 1222 DQ16)"
+    },
+    {
+      "plc_tag": "Q_YellowStandbyLamp",
+      "plant_signal": "actuator.panel_yellow_lamp",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX8.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "控制櫃面板待機黃燈 (SM 1222 DQ16)"
+    },
+    {
+      "plc_tag": "Q_RedAlarm",
+      "plant_signal": "actuator.panel_red_alarm",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%QX8.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "控制櫃面板故障紅燈 (SM 1222 DQ16)"
+    },
+    {
+      "plc_tag": "AQ_MonitorLevelPct",
+      "plant_signal": "actuator.monitor_level_pct",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW80",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "控制櫃數位錶頭液位百分比監控回顯 (0.0~100.0 %)"
+    },
+    {
+      "plc_tag": "AQ_MonitorFlowLpm",
+      "plant_signal": "actuator.monitor_flow_lpm",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW84",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "控制櫃數位錶頭灌裝流量監控回顯 (0.0~20.0 L/min)"
+    }
+  ]
+}

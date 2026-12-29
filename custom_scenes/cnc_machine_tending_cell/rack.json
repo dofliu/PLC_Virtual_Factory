@@ -1,0 +1,30 @@
+{
+  "name": "cnc_machine_tending_cell 控制系統建議機架(E15 規劃,待確認)",
+  "cpu": "CPU 1214C DC/DC/DC",
+  "slots": {
+    "2": {
+      "model": "SM 1222 DQ16"
+    },
+    "3": {
+      "model": "SM 1231 AI4",
+      "analog": {
+        "AI.0": {
+          "range": "4-20mA",
+          "note": "主軸電流"
+        },
+        "AI.1": {
+          "range": "4-20mA",
+          "note": "系統氣壓"
+        },
+        "AI.2": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        },
+        "AI.3": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        }
+      }
+    }
+  }
+}

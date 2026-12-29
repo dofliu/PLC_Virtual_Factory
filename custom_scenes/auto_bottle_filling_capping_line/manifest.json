@@ -1,0 +1,271 @@
+{
+  "scene_name": "CELL-AI · 全自動飲品灌裝旋蓋輸送線",
+  "description": "整合不鏽鋼輸送帶進瓶、定量液位流量監控灌裝、氣動下壓旋轉鎖蓋與出口良品計數之高速飲品包裝數位孿生工作站",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 1214C (主控 I/O)"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "擴充數位輸出 (閥島/馬達/燈號)"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "類比輸入模組 (儲槽液位/灌裝流量)"
+    }
+  ],
+  "faults": [
+    {
+      "id": "tank_level_low",
+      "label": "原液儲槽液位過低",
+      "description": "原液槽液位低於安全下限觸發 I_TankLevelLow (AlarmCode=2)",
+      "category": "material"
+    },
+    {
+      "id": "cap_overflow_fault",
+      "label": "缺蓋/溢液故障測試",
+      "description": "觸發 I_FaultTest 模擬旋蓋缺蓋或灌裝溢液異常停機 (AlarmCode=3)",
+      "category": "mechanical"
+    },
+    {
+      "id": "bottle_jam_conveyor",
+      "label": "輸送帶卡瓶逾時",
+      "description": "瓶身卡滯導致進瓶、移位或出料光電未於時限內觸發 (AlarmCode=10/11/14)",
+      "category": "mechanical"
+    },
+    {
+      "id": "cap_cylinder_stuck",
+      "label": "旋蓋壓頭氣缸卡死",
+      "description": "旋蓋氣缸上下限位感測器未到位逾時 (AlarmCode=12/13)",
+      "category": "sensor"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機準備)",
+    "10": "FEED_TO_FILL (輸送進瓶至灌裝位)",
+    "20": "FILLING (定量注液灌裝 1.8s)",
+    "30": "MOVE_TO_CAP (移瓶至旋蓋工位)",
+    "40": "CAP_DOWN (旋蓋壓頭下降壓蓋)",
+    "50": "CAP_SPIN (高速旋轉鎖蓋 1.2s)",
+    "60": "CAP_UP (旋蓋壓頭回升原點)",
+    "70": "DISCHARGE_EXIT (成品送出與計數)",
+    "90": "ALARM (異常警報鎖定)"
+  },
+  "alarm_texts": {
+    "0": "正常運行 / 待命中",
+    "1": "急停觸發 (E-Stop Pressed)",
+    "2": "原液儲槽液位過低警報 (Tank Level Low)",
+    "3": "缺蓋或溢液故障測試警報 (Cap/Overflow Fault)",
+    "10": "進瓶至灌裝工位逾時 (Feed to Fill Timeout)",
+    "11": "移瓶至旋蓋工位逾時 (Move to Cap Timeout)",
+    "12": "旋蓋壓頭氣缸下壓逾時 (Cap Down Timeout)",
+    "13": "旋蓋壓頭氣缸回升逾時 (Cap Up Timeout)",
+    "14": "成品出料感測逾時 (Discharge Exit Timeout)"
+  },
+  "hud_metrics": [
+    {
+      "label": "累計良品數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "瓶",
+      "sub": "出口光電計數"
+    },
+    {
+      "label": "原液槽液位",
+      "key": "AI_TankLevelPct",
+      "source": "plc",
+      "unit": "%",
+      "sub": "SM 1231 Ch0"
+    },
+    {
+      "label": "即時灌裝流量",
+      "key": "AI_FillFlowLpm",
+      "source": "plc",
+      "unit": "L/min",
+      "sub": "SM 1231 Ch1"
+    },
+    {
+      "label": "警報代碼",
+      "key": "AlarmCode",
+      "source": "plc",
+      "unit": "",
+      "sub": "0=系統正常"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充空瓶進料",
+      "style": "plastic"
+    },
+    {
+      "action": "refill_tank",
+      "label": "+ 補充原液儲槽",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空出口成品箱",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "stainless_conveyor",
+      "label": "不鏽鋼護欄輸送帶",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.82,
+        0.0
+      ],
+      "highlightRadius": 0.65,
+      "tags": [
+        "Q_ConveyorMotor",
+        "I_BottleAtFill",
+        "I_BottleAtCap",
+        "I_ExitSensor"
+      ],
+      "internals": [
+        "state",
+        "autoRun"
+      ],
+      "timers": [
+        "tonFeedFillTimeout",
+        "tonMoveCapTimeout",
+        "tonExitTimeout"
+      ],
+      "ledIds": [
+        "DQ.4",
+        "DI.4",
+        "DI.5",
+        "DI.6"
+      ],
+      "description": "驅動透明玻璃瓶依序通過灌裝工位、旋蓋工位與出口計數光電"
+    },
+    {
+      "id": "beverage_storage_tank",
+      "label": "高架不鏽鋼原液儲槽",
+      "category": "sensor",
+      "worldAnchor": [
+        -0.7,
+        1.85,
+        -0.35
+      ],
+      "highlightRadius": 0.52,
+      "tags": [
+        "AI_TankLevelPct",
+        "I_TankLevelLow",
+        "AQ_MonitorLevelPct"
+      ],
+      "internals": [
+        "AlarmCode"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.9",
+        "AI.0"
+      ],
+      "description": "配備透明液位視窗與類比液位傳感器，即時監控儲槽液位百分比與低液位聯鎖"
+    },
+    {
+      "id": "gantry_filling_head",
+      "label": "龍門式定量灌裝閥組",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.65,
+        1.28,
+        0.0
+      ],
+      "highlightRadius": 0.42,
+      "tags": [
+        "Q_FillValve",
+        "I_BottleAtFill",
+        "AI_FillFlowLpm",
+        "AQ_MonitorFlowLpm"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonFill"
+      ],
+      "ledIds": [
+        "DQ.5",
+        "DI.4",
+        "AI.1"
+      ],
+      "description": "瓶身到位後開啟電磁閥定量注液 1.8 秒，同步監控即時灌裝流量 (0~20 L/min)"
+    },
+    {
+      "id": "rotary_capping_unit",
+      "label": "氣動下壓旋轉旋蓋頭",
+      "category": "actuator",
+      "worldAnchor": [
+        0.55,
+        1.32,
+        0.0
+      ],
+      "highlightRadius": 0.45,
+      "tags": [
+        "Q_CapPressDown",
+        "Q_CapSpinMotor",
+        "I_BottleAtCap",
+        "I_CapUpLS",
+        "I_CapDownLS"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [
+        "tonCapSpin",
+        "tonCapDownTimeout",
+        "tonCapUpTimeout"
+      ],
+      "ledIds": [
+        "DQ.6",
+        "DQ.7",
+        "DI.5",
+        "DI.7",
+        "DI.8"
+      ],
+      "description": "下壓氣缸到位後啟動旋蓋馬達高速鎖蓋 1.2 秒，完成後自動回升至上限位"
+    },
+    {
+      "id": "exit_counter_chute",
+      "label": "出口計數光電與成品區",
+      "category": "bin",
+      "worldAnchor": [
+        1.55,
+        0.85,
+        0.0
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "I_ExitSensor"
+      ],
+      "internals": [
+        "C_CycleCount"
+      ],
+      "timers": [
+        "tonExitTimeout"
+      ],
+      "ledIds": [
+        "DI.6"
+      ],
+      "description": "感測封蓋完成之良品飲品瓶通過並累加生產計數"
+    }
+  ],
+  "scene_id": "auto_bottle_filling_capping_line",
+  "scale_mode": "cell",
+  "created_by": "gemini:gemini-4-carbon",
+  "recommended_time_scale": 6,
+  "estimated_cycle_s": 38.0
+}

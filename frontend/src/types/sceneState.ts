@@ -130,7 +130,9 @@ export interface FaultStatus {
 }
 
 export interface HilStatusInfo {
+  protocol?: 'modbus' | 'opcua';
   connected: boolean;
+  endpoint_url?: string;
   host: string;
   port: number;
   unit_id: number;
@@ -158,7 +160,7 @@ export interface SimulationClockState {
   scan_ms: number;
   physics_dt_ms: number;
   speed_scale: number;
-  adapter_mode: 'direct' | 'http' | 'modbus_hil';
+  adapter_mode: 'direct' | 'http' | 'modbus_hil' | 'opcua_hil';
   plc_error: string | null;
   hil_status?: HilStatusInfo | null;
 }

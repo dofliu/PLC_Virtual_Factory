@@ -1,0 +1,236 @@
+{
+  "scene_id": "cnc_machine_tending_cell",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕安全迴路"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停安全迴路"
+    },
+    {
+      "plc_tag": "I_LightCurtainOk",
+      "plant_signal": "fault.light_curtain_blocked",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.4",
+      "contact": "NC",
+      "invert": true,
+      "description": "安全光柵正常回路"
+    },
+    {
+      "plc_tag": "I_DoorOpenLS",
+      "plant_signal": "sensor.door_open_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "安全門全開到位開關"
+    },
+    {
+      "plc_tag": "I_DoorClosedLS",
+      "plant_signal": "sensor.door_closed_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "安全門全關到位開關"
+    },
+    {
+      "plc_tag": "I_ChuckClamped",
+      "plant_signal": "sensor.chuck_clamped",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "卡盤夾緊回授"
+    },
+    {
+      "plc_tag": "I_SpindleZeroSpeed",
+      "plant_signal": "sensor.spindle_zero_speed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "主軸零轉速回授"
+    },
+    {
+      "plc_tag": "I_ArmHome",
+      "plant_signal": "sensor.arm_home",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "手臂縮回原點到位"
+    },
+    {
+      "plc_tag": "I_ArmInPos",
+      "plant_signal": "sensor.arm_in_pos",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "手臂完全伸出到位"
+    },
+    {
+      "plc_tag": "AI_SpindleCurrent",
+      "plant_signal": "sensor.spindle_current",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW112",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "主軸電流類比輸入"
+    },
+    {
+      "plc_tag": "AI_AirPressure",
+      "plant_signal": "sensor.air_pressure",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW114",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "系統氣壓類比輸入"
+    },
+    {
+      "plc_tag": "Q_InfeedConvRun",
+      "plant_signal": "actuator.infeed_conveyor_run",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "毛胚入料輸送帶運轉命令"
+    },
+    {
+      "plc_tag": "Q_ArmExtend",
+      "plant_signal": "actuator.arm_extend",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "桁架手臂伸出命令"
+    },
+    {
+      "plc_tag": "Q_GripperClose",
+      "plant_signal": "actuator.gripper_close",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "雙爪氣動夾具閉合命令"
+    },
+    {
+      "plc_tag": "Q_DoorOpen",
+      "plant_signal": "actuator.door_open",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "CNC 安全滑門開門命令"
+    },
+    {
+      "plc_tag": "Q_ChuckClamp",
+      "plant_signal": "actuator.chuck_clamp",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "三爪液壓卡盤夾緊命令"
+    },
+    {
+      "plc_tag": "Q_CncCycleStart",
+      "plant_signal": "actuator.cnc_cycle_start",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "CNC 加工循環啟動命令"
+    },
+    {
+      "plc_tag": "Q_OutfeedConvRun",
+      "plant_signal": "actuator.outfeed_conveyor_run",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "成品出料輸送帶運轉命令"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "塔燈綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "塔燈黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "塔燈紅燈"
+    }
+  ]
+}

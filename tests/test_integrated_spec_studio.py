@@ -22,11 +22,92 @@ def test_vendored_core_is_active_and_has_sync_meta() -> None:
     assert (core_path / "plc_st" / "spec.py").is_file()
     assert (core_path / "plc_st" / "spec_assets.py").is_file()
     assert (core_path / "plc_st" / "spec_draft.py").is_file()
+    assert (core_path / "plc_st" / "spec_edit.py").is_file()
+    assert (core_path / "plc_st" / "spec_answers.py").is_file()
+    assert (core_path / "plc_st" / "dialect.py").is_file()
+    assert (core_path / "plc_st" / "reach.py").is_file()
     meta = get_plc_st_auto_sync_meta()
     assert meta.get("upstream_repo") == "dofliu/PLC_ST_Auto"
     assert len(str(meta.get("upstream_short_commit") or "")) >= 7
-    assert meta.get("upstream_short_commit") == "06c947d"
+    assert meta.get("upstream_short_commit") == "99f35a1"
     assert meta.get("source_mode") == "vendored"
+
+
+def test_synced_99f35a1_replan_workspace_geothermal_and_qa1_reach() -> None:
+    app = create_app(scene_id="conveyor_sorting", auto_start=False)
+    with TestClient(app) as client:
+        # 1. E16 replan & E16 workspace_from_spec endpoints
+        r_ex = client.get("/api/spec/example/water_tank")
+        assert r_ex.status_code == 200
+        spec = r_ex.json()["spec"]
+
+        r_rep = client.post("/api/spec/replan", json={"spec": spec, "spare": 25})
+        assert r_rep.status_code == 200
+        rep = r_rep.json()
+        assert rep["ok"] is True
+        assert rep["recommended_rack"]["cpu"].startswith("CPU 121")
+        assert rep["replan_notes"]
+        assert "plan_stale" in rep
+        assert "analog_scales" in rep
+
+        r_ws = client.post("/api/spec/to_workspace", json={"spec": spec, "program": "MainTank"})
+        assert r_ws.status_code == 200
+        ws = r_ws.json()
+        assert ws["ok"] is True
+        assert ws["program"] == "MainTank"
+        assert len(ws["pous"]) >= 2
+
+        # 2. E17 geothermal multi-POU sample exposed in workspace examples
+        r_list = client.get("/api/workspace/examples")
+        assert r_list.status_code == 200
+        ids = [e["id"] for e in r_list.json()["examples"]]
+        assert "geothermal" in ids
+        r_geo = client.get("/api/workspace/example/geothermal")
+        assert r_geo.status_code == 200
+        assert len(r_geo.json()["workspace"]["pous"]) >= 2
+
+        # 3. QA1 reachability warning active through /api/st/check (unwritten BOOL alarm reset)
+        qa1_st = (
+            "PROGRAM PumpQA1\n"
+            "VAR_INPUT\n  StartPB : BOOL;\nEND_VAR\n"
+            "VAR_OUTPUT\n  Pump : BOOL;\n  Alarm : BOOL;\nEND_VAR\n"
+            "VAR\n  ResetCmd : BOOL;\nEND_VAR\n"
+            "IF ResetCmd THEN\n  Alarm := FALSE;\nEND_IF;\n"
+            "IF StartPB THEN\n  Pump := TRUE;\nEND_IF;\n"
+            "END_PROGRAM\n"
+        )
+        r_qa = client.post("/api/st/check", json={"code": qa1_st, "profile": "siemens-s7-1200"})
+        assert r_qa.status_code == 200
+        qa_msgs = [i["msg"] for i in r_qa.json()["issues"]]
+        assert any("ResetCmd" in m or "永遠" in m or "不會執行" in m for m in qa_msgs)
+
+
+def test_sanitize_nested_st_comments_for_iec_lexer() -> None:
+    from virtual_factory.spec_studio.spec_generator import _sanitize_nested_st_comments
+    from virtual_factory.spec_studio.spec_service import check_st_against_spec
+
+    nested = (
+        "PROGRAM CommentFix\n"
+        "(* ASSUMPTIONS:\n"
+        "   Default timeout used (* TBD *).\n"
+        "   No separate sensor provided (* TBD *).\n"
+        "*)\n"
+        "VAR_INPUT\n  StartPB : BOOL;\nEND_VAR\n"
+        "VAR_OUTPUT\n  RunCmd : BOOL;\nEND_VAR\n"
+        "RunCmd := StartPB;\n"
+        "END_PROGRAM\n"
+    )
+    cleaned = _sanitize_nested_st_comments(nested)
+    assert "(* TBD *)" not in cleaned
+    assert "[ TBD ]" in cleaned
+    # Must parse cleanly through vendored PLC_ST_Auto checker (0 errors)
+    spec = {
+        "spec_version": 1,
+        "project": "CommentFix",
+        "units": [{"name": "CommentFix", "io": [{"name": "StartPB", "type": "BOOL", "direction": "IN"}, {"name": "RunCmd", "type": "BOOL", "direction": "OUT"}], "setpoints": [], "timeouts": [], "sequences": [], "interlocks": [], "safety_functions": [], "open_questions": []}],
+    }
+    res = check_st_against_spec(spec, cleaned)
+    assert res["ok"] is True
 
 
 def test_spec_studio_full_rest_workflow() -> None:

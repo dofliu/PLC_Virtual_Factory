@@ -201,14 +201,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           className="hdr-tool"
           onClick={onOpenAdapter}
           title={
-            state?.sim.adapter_mode === 'modbus_hil'
+            state?.sim.adapter_mode === 'opcua_hil'
+              ? `OPC UA HIL (${state?.sim.hil_status?.endpoint_url ?? ''} · RTT ${state?.sim.hil_status?.rtt_ms ?? 0}ms)`
+              : state?.sim.adapter_mode === 'modbus_hil'
               ? `Modbus TCP HIL (${state?.sim.hil_status?.host}:${state?.sim.hil_status?.port} · RTT ${state?.sim.hil_status?.rtt_ms ?? 0}ms)`
-              : '切換 PLCAdapter / Modbus HIL 模式'
+              : '切換 PLCAdapter / Modbus / OPC UA HIL 模式'
           }
         >
           <IconCpu size={14} />
           <span>
-            {state?.sim.adapter_mode === 'modbus_hil'
+            {state?.sim.adapter_mode === 'opcua_hil'
+              ? 'OPC UA'
+              : state?.sim.adapter_mode === 'modbus_hil'
               ? 'HIL'
               : state?.sim.adapter_mode === 'http'
               ? 'HTTP'

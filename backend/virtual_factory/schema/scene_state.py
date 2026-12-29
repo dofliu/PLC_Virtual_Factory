@@ -150,7 +150,7 @@ class SimulationClockState(BaseModel):
     scan_ms: int
     physics_dt_ms: int
     speed_scale: float = 1.0
-    adapter_mode: Literal["direct", "http", "modbus_hil"] = "direct"
+    adapter_mode: Literal["direct", "http", "modbus_hil", "opcua_hil"] = "direct"
     plc_error: str | None = None
     hil_status: dict[str, Any] | None = None
 

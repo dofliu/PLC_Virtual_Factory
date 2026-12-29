@@ -1,0 +1,853 @@
+{
+  "spec_version": 1,
+  "project": "cnc_machine_tending_cell",
+  "requirement": "請以單一控制單元（CncTendingCell）規劃「CNC 加工中心自動上下料工作站（cnc_machine_tending_cell）」，總點數精簡控制在 16~20 點以內：包含毛胚入料緩衝輸送帶、線性桁架上下料手臂（氣動夾爪開閉）、全密閉 CNC 加工中心（自動氣動安全滑門開/關極限、液壓三爪卡盤夾緊/鬆開、主軸零速確認）、成品出料滑槽輸送帶，與三色警示燈；操作盤 OP-01 含啟動按鈕（I_StartPB，NO）、停止按鈕（I_StopOk，NC）、復歸按鈕（I_ResetPB，NO）。安全保護：急停按鈕（NC，安全繼電器 hardwired）、光柵（NC，safety_relay），互鎖：主軸未歸零禁止開門、安全門未全開禁止機械手進入、卡盤未夾緊禁止放開夾爪。循環流程：開門(1s)→取毛胚入卡盤(1.5s)→夾緊退回(1s)→關門(1s)→主軸加工(4s)→停穩開門(1s)→取成品放料(1.5s)並累計產量。類比輸入：主軸電流 0-50 A、系統氣壓 0-10 bar。已指定參數：主軸加工時間 4 秒、氣壓低報警門檻 4.5 bar；安全門動作逾時秒數與主軸過電流跳脫門檻尚未指定（請維持 TBD 並列出待確認問題）。",
+  "units": [
+    {
+      "name": "CncTendingCell",
+      "description": "CNC 加工中心自動上下料工作站（cnc_machine_tending_cell）",
+      "functions": [
+        "毛胚入料緩衝輸送帶控制",
+        "線性桁架上下料手臂進出與氣動夾爪開閉控制",
+        "全密閉 CNC 加工中心自動氣動安全滑門開關控制",
+        "液壓三爪卡盤夾緊/鬆開控制",
+        "主軸零速確認後允許開門",
+        "依指定循環流程執行自動上下料與加工",
+        "成品出料滑槽輸送帶控制",
+        "產量累計",
+        "三色警示燈狀態顯示",
+        "系統氣壓低報警",
+        "主軸電流監視與過電流跳脫預留"
+      ],
+      "io": [
+        {
+          "name": "I_StartPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "操作盤 OP-01 啟動按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 表示按鈕按下",
+          "address": "%I0.0"
+        },
+        {
+          "name": "I_StopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "操作盤 OP-01 停止按鈕",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I0.1",
+          "active": "正常",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_ResetPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "操作盤 OP-01 復歸按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 表示按鈕按下",
+          "address": "%I0.2"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "急停安全回路健康狀態回饋",
+          "contact": "NC",
+          "source": "user",
+          "safety": "hardwired",
+          "address": "%I0.3",
+          "active": "正常",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_LightCurtainOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "光柵安全回路健康狀態回饋",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I0.4",
+          "active": "正常",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_DoorOpenLS",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "安全滑門全開極限",
+          "address": "%I0.5",
+          "contact": "NO",
+          "source": "user"
+        },
+        {
+          "name": "I_DoorClosedLS",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "安全滑門全關極限",
+          "address": "%I0.6",
+          "contact": "NO",
+          "source": "user"
+        },
+        {
+          "name": "I_ChuckClamped",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "液壓三爪卡盤夾緊到位",
+          "address": "%I0.7",
+          "contact": "NO",
+          "source": "user"
+        },
+        {
+          "name": "I_SpindleZeroSpeed",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "主軸零速確認",
+          "address": "%I1.0",
+          "contact": "NO",
+          "source": "user"
+        },
+        {
+          "name": "I_ArmHome",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "線性桁架手臂退回原點",
+          "address": "%I1.1",
+          "contact": "NO",
+          "source": "user"
+        },
+        {
+          "name": "I_ArmInPos",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "線性桁架手臂進入機台位置",
+          "address": "%I1.2",
+          "contact": "NO",
+          "source": "user"
+        },
+        {
+          "name": "AI_SpindleCurrent",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "主軸電流",
+          "address": "%IW112"
+        },
+        {
+          "name": "AI_AirPressure",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "系統氣壓",
+          "address": "%IW114"
+        },
+        {
+          "name": "Q_InfeedConvRun",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "毛胚入料緩衝輸送帶運轉",
+          "address": "%Q0.0"
+        },
+        {
+          "name": "Q_ArmExtend",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "線性桁架手臂前進進入機台",
+          "address": "%Q0.1"
+        },
+        {
+          "name": "Q_GripperClose",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "氣動夾爪關閉",
+          "address": "%Q0.2"
+        },
+        {
+          "name": "Q_DoorOpen",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "安全滑門開門命令",
+          "address": "%Q0.3"
+        },
+        {
+          "name": "Q_ChuckClamp",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "液壓三爪卡盤夾緊命令",
+          "address": "%Q0.4"
+        },
+        {
+          "name": "Q_CncCycleStart",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "CNC 主軸加工啟動命令",
+          "address": "%Q0.5"
+        },
+        {
+          "name": "Q_OutfeedConvRun",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "成品出料滑槽輸送帶運轉",
+          "address": "%Q0.6"
+        },
+        {
+          "name": "Q_TowerGreen",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色警示燈綠燈",
+          "address": "%Q0.7"
+        },
+        {
+          "name": "Q_TowerYellow",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色警示燈黃燈",
+          "address": "%Q1.0"
+        },
+        {
+          "name": "Q_TowerRed",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色警示燈紅燈",
+          "address": "%Q1.1"
+        }
+      ],
+      "setpoints": [
+        {
+          "name": "SPINDLE_MACHINING_TIME",
+          "value": 4,
+          "source": "user",
+          "unit": "s",
+          "comment": "主軸加工時間",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "LOW_AIR_PRESSURE_ALARM",
+          "value": 4.5,
+          "source": "user",
+          "unit": "bar",
+          "comment": "氣壓低報警門檻",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "DOOR_MOVE_TIMEOUT",
+          "value": 3,
+          "source": "user",
+          "unit": "s",
+          "comment": "安全門開關動作逾時秒數",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "SPINDLE_OVERCURRENT_TRIP",
+          "value": 40,
+          "source": "user",
+          "unit": "A",
+          "comment": "主軸過電流跳脫門檻",
+          "hysteresis": "TBD"
+        }
+      ],
+      "timeouts": [
+        {
+          "name": "T_DOOR_OPEN_STEP",
+          "seconds": 1,
+          "source": "doc",
+          "comment": "開門步驟時間"
+        },
+        {
+          "name": "T_LOAD_TO_CHUCK_STEP",
+          "seconds": 1.5,
+          "source": "doc",
+          "comment": "取毛胚入卡盤步驟時間"
+        },
+        {
+          "name": "T_CLAMP_AND_RETRACT_STEP",
+          "seconds": 1,
+          "source": "doc",
+          "comment": "夾緊退回步驟時間"
+        },
+        {
+          "name": "T_DOOR_CLOSE_STEP",
+          "seconds": 1,
+          "source": "doc",
+          "comment": "關門步驟時間"
+        },
+        {
+          "name": "T_SPINDLE_MACHINING_STEP",
+          "seconds": 4,
+          "source": "doc",
+          "comment": "主軸加工步驟時間"
+        },
+        {
+          "name": "T_STOP_STABLE_AND_OPEN_STEP",
+          "seconds": 1,
+          "source": "doc",
+          "comment": "停穩開門步驟時間"
+        },
+        {
+          "name": "T_UNLOAD_TO_OUTFEED_STEP",
+          "seconds": 1.5,
+          "source": "doc",
+          "comment": "取成品放料步驟時間"
+        },
+        {
+          "name": "T_DOOR_MOVE_TIMEOUT",
+          "seconds": 3,
+          "source": "user",
+          "comment": "安全門開關動作逾時"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "自動循環啟動",
+          "steps": [
+            "確認 I_StopOk、I_EStopOk、I_LightCurtainOk 允許且無未復歸故障",
+            "按下 I_StartPB 後進入自動循環待機",
+            "若需要，由 Q_InfeedConvRun 供應毛胚至取料位置",
+            "進入自動循環步驟"
+          ]
+        },
+        {
+          "name": "自動循環步驟",
+          "steps": [
+            "Q_DoorOpen 動作開門，並監看 I_DoorOpenLS，步驟時間依 開門(1s)，另以 T_DOOR_MOVE_TIMEOUT 做逾時故障判定",
+            "確認安全門全開後，Q_ArmExtend 動作，Q_GripperClose 依取毛胚需求夾取毛胚並送入卡盤，步驟時間依 取毛胚入卡盤(1.5s)",
+            "Q_ChuckClamp 動作夾緊，確認 I_ChuckClamped 後手臂退回，且在卡盤未夾緊前不得放開夾爪，步驟時間依 夾緊退回(1s)",
+            "手臂退回後取消 Q_DoorOpen 以關門，並監看 I_DoorClosedLS，步驟時間依 關門(1s)，另以 T_DOOR_MOVE_TIMEOUT 做逾時故障判定",
+            "安全門全關後輸出 Q_CncCycleStart 啟動主軸加工，步驟時間依 主軸加工(4s)",
+            "加工完成後確認 I_SpindleZeroSpeed，再執行開門，步驟時間依 停穩開門(1s)",
+            "確認安全門全開後，Q_ArmExtend 動作進入機台取成品，搬送至成品出料滑槽，Q_OutfeedConvRun 配合出料，步驟時間依 取成品放料(1.5s)",
+            "成品放料完成後累計產量，手臂退回，循環回到下一件"
+          ]
+        },
+        {
+          "name": "停止與復歸",
+          "steps": [
+            "I_StopOk 不成立時停止自動循環啟動，進入受控停機或待機狀態",
+            "安全回路斷開時主 PLC 僅做功能性備援停機與故障顯示，實際安全切除由安全繼電器執行",
+            "故障排除後按下 I_ResetPB 清除可復歸故障並回待機"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "主軸未歸零禁止開門",
+          "expr": "TBD",
+          "source": "tbd",
+          "quote": "主軸未歸零禁止開門"
+        },
+        {
+          "name": "安全門未全開禁止機械手進入",
+          "expr": "TBD",
+          "source": "tbd",
+          "quote": "安全門未全開禁止機械手進入"
+        },
+        {
+          "name": "卡盤未夾緊禁止放開夾爪",
+          "expr": "TBD",
+          "source": "tbd",
+          "quote": "卡盤未夾緊禁止放開夾爪"
+        },
+        {
+          "name": "停止按鈕允許",
+          "expr": "TBD",
+          "source": "tbd",
+          "quote": "停止按鈕（I_StopOk，NC）"
+        },
+        {
+          "name": "急停安全回路允許",
+          "expr": "TBD",
+          "source": "tbd",
+          "quote": "急停按鈕（NC，安全繼電器 hardwired）"
+        },
+        {
+          "name": "光柵安全回路允許",
+          "expr": "TBD",
+          "source": "tbd",
+          "quote": "光柵（NC，safety_relay）"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "急停功能",
+          "description": "急停按鈕保護整個 CNC 加工中心自動上下料工作站，安全切除由安全繼電器硬接線執行，主 PLC 僅做功能性備援停機與狀態監視。",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_EStopOk"
+          ]
+        },
+        {
+          "name": "光柵防護功能",
+          "description": "光柵保護人員進入危險區域時的動作停止，安全切除由 safety_relay 執行，主 PLC 僅做功能性備援停機與狀態監視。",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_LightCurtainOk"
+          ]
+        },
+        {
+          "name": "主軸未歸零禁止開門",
+          "description": "主軸未達零速時不得開啟安全門。若安全系統另有獨立實現，主 PLC 僅做功能性備援；正式安全責任分配待確認。",
+          "responsibility": "tbd",
+          "io": [
+            "I_SpindleZeroSpeed",
+            "Q_DoorOpen"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "I_StopOk 為 NC 接點時，請確認 PLC 讀值 TRUE 是否代表「停止按鈕未按下、系統允許運轉」？",
+          "id": "Q1",
+          "answer": "NC（常閉，正常為 TRUE，觸發或斷線為 FALSE）"
+        },
+        {
+          "question": "急停與光柵回授到主 PLC 的 I_EStopOk、I_LightCurtainOk，TRUE 的實際定義為何？是安全回路健康，還是安全裝置動作？",
+          "id": "Q2",
+          "answer": "NC（常閉，正常為 TRUE，觸發或斷線為 FALSE）"
+        },
+        {
+          "question": "安全滑門開/關極限、卡盤夾緊到位、手臂原點/進入位等 DI 接點形式（NO/NC）與 TRUE 邏輯定義請確認。",
+          "id": "Q3",
+          "answer": "NO（常開，未觸發為 FALSE，觸發/檢出為 TRUE）"
+        },
+        {
+          "question": "線性桁架手臂是否僅需單軸進退控制？若需要上/下、左右或多軸伺服定位，現有 16~20 點精簡點數將不足，請確認實際軸數與控制方式。",
+          "id": "Q4",
+          "answer": "2 s"
+        },
+        {
+          "question": "氣動夾爪是否以單一輸出 Q_GripperClose 控制（失電打開或失電保持），或需獨立開/關兩個電磁閥與開到位/關到位回授？",
+          "id": "Q5",
+          "answer": "2 s"
+        },
+        {
+          "question": "安全滑門是否以單一輸出 Q_DoorOpen 控制（失電關門/彈簧復位），或需獨立開門/關門兩個輸出？",
+          "id": "Q6",
+          "answer": "2 s"
+        },
+        {
+          "question": "液壓三爪卡盤是否以單一輸出 Q_ChuckClamp 控制（失電鬆開或失電保持），或需獨立夾緊/鬆開兩個輸出與雙到位回授？",
+          "id": "Q7",
+          "answer": "2 s"
+        },
+        {
+          "question": "毛胚入料緩衝輸送帶與成品出料滑槽輸送帶是否需要料件到位/滿料/堵料感測？若需要，請提供感測點與控制邏輯。",
+          "id": "Q8",
+          "answer": "2 s"
+        },
+        {
+          "question": "自動循環開始前，毛胚存在條件如何確認？目前需求未提供毛胚到位檢知點。",
+          "id": "Q9",
+          "answer": "2 s"
+        },
+        {
+          "question": "取毛胚入卡盤與取成品放料的 1.5 秒，是否為純動作節拍參考，或要作為 PLC 固定步驟定時完成判定？",
+          "id": "Q10",
+          "answer": "2 s"
+        },
+        {
+          "question": "主軸加工(4s) 是由 PLC 固定計時 4 秒，還是 PLC 送出 Cycle Start 後等待 CNC 的加工完成訊號？若有完成訊號，請提供點位。",
+          "id": "Q11",
+          "answer": "4 s"
+        },
+        {
+          "question": "安全門動作逾時秒數尚未指定，請確認開門與關門共用同一逾時值，或需分別設定。",
+          "id": "Q12",
+          "answer": "3 s"
+        },
+        {
+          "question": "主軸過電流跳脫門檻尚未指定，請確認門檻值，以及是僅報警、停機，還是需鎖故障待復歸。",
+          "id": "Q13",
+          "answer": "40 A"
+        },
+        {
+          "question": "氣壓低於 4.5 bar 時的處置請確認：僅報警、禁止啟動，還是運轉中立即停機並鎖故障？",
+          "id": "Q14",
+          "answer": "4.5 bar"
+        },
+        {
+          "question": "三色警示燈的狀態定義請確認，例如綠燈=自動運轉、黃燈=待機/手動/警告、紅燈=故障/安全動作。",
+          "id": "Q15",
+          "answer": "2 s"
+        },
+        {
+          "question": "是否需要手動/自動模式、單步、維修或教導模式？目前需求僅描述自動循環。",
+          "id": "Q16",
+          "answer": "2 s"
+        },
+        {
+          "question": "故障復歸策略請確認：哪些故障可由 I_ResetPB 復歸，哪些必須等待安全回路復位、人工清料或設備原點確認後才能復歸？",
+          "id": "Q17",
+          "answer": "2 s"
+        },
+        {
+          "question": "產量累計是否需區分總計、班次計數、良品/不良品，及斷電保存需求？",
+          "id": "Q18",
+          "answer": "2 s"
+        },
+        {
+          "question": "主軸零速確認是直接由 CNC 提供乾接點，還是需由主軸電流/速度訊號推斷？若由乾接點提供，請確認點位型式。",
+          "id": "Q19",
+          "answer": "40 A"
+        },
+        {
+          "id": "Q20",
+          "question": "設定值 SPINDLE_MACHINING_TIME(主軸加工時間)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "SPINDLE_MACHINING_TIME"
+          },
+          "answer": "4 s"
+        },
+        {
+          "id": "Q21",
+          "question": "設定值 LOW_AIR_PRESSURE_ALARM(氣壓低報警門檻)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "LOW_AIR_PRESSURE_ALARM"
+          },
+          "answer": "4.5 bar"
+        },
+        {
+          "id": "Q22",
+          "question": "設定值 DOOR_MOVE_TIMEOUT(安全門開關動作逾時秒數)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DOOR_MOVE_TIMEOUT"
+          },
+          "answer": "3 s"
+        },
+        {
+          "id": "Q23",
+          "question": "設定值 SPINDLE_OVERCURRENT_TRIP(主軸過電流跳脫門檻)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "SPINDLE_OVERCURRENT_TRIP"
+          },
+          "answer": "40 A"
+        },
+        {
+          "id": "Q24",
+          "question": "逾時 T_DOOR_MOVE_TIMEOUT(安全門開關動作逾時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "T_DOOR_MOVE_TIMEOUT"
+          },
+          "answer": "3 s"
+        },
+        {
+          "id": "Q25",
+          "question": "輸入 I_StopOk(操作盤 OP-01 停止按鈕,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_StopOk"
+          },
+          "answer": "NC（常閉，正常為 TRUE，觸發或斷線為 FALSE）"
+        },
+        {
+          "id": "Q26",
+          "question": "輸入 I_EStopOk(急停安全回路健康狀態回饋,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_EStopOk"
+          },
+          "answer": "NC（常閉，正常為 TRUE，觸發或斷線為 FALSE）"
+        },
+        {
+          "id": "Q27",
+          "question": "輸入 I_LightCurtainOk(光柵安全回路健康狀態回饋,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_LightCurtainOk"
+          },
+          "answer": "NC（常閉，正常為 TRUE，觸發或斷線為 FALSE）"
+        },
+        {
+          "id": "Q28",
+          "question": "輸入 I_DoorOpenLS(安全滑門全開極限)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_DoorOpenLS"
+          },
+          "answer": "NO（常開，未觸發為 FALSE，觸發/檢出為 TRUE）"
+        },
+        {
+          "id": "Q29",
+          "question": "輸入 I_DoorClosedLS(安全滑門全關極限)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_DoorClosedLS"
+          },
+          "answer": "NO（常開，未觸發為 FALSE，觸發/檢出為 TRUE）"
+        },
+        {
+          "id": "Q30",
+          "question": "輸入 I_ChuckClamped(液壓三爪卡盤夾緊到位)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_ChuckClamped"
+          },
+          "answer": "NO（常開，未觸發為 FALSE，觸發/檢出為 TRUE）"
+        },
+        {
+          "id": "Q31",
+          "question": "輸入 I_SpindleZeroSpeed(主軸零速確認)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_SpindleZeroSpeed"
+          },
+          "answer": "NO（常開，未觸發為 FALSE，觸發/檢出為 TRUE）"
+        },
+        {
+          "id": "Q32",
+          "question": "輸入 I_ArmHome(線性桁架手臂退回原點)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_ArmHome"
+          },
+          "answer": "NO（常開，未觸發為 FALSE，觸發/檢出為 TRUE）"
+        },
+        {
+          "id": "Q33",
+          "question": "輸入 I_ArmInPos(線性桁架手臂進入機台位置)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_ArmInPos"
+          },
+          "answer": "NO（常開，未觸發為 FALSE，觸發/檢出為 TRUE）"
+        },
+        {
+          "id": "Q34",
+          "question": "互鎖「主軸未歸零禁止開門」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "主軸未歸零禁止開門"
+          },
+          "answer": "2 s"
+        },
+        {
+          "id": "Q35",
+          "question": "互鎖「安全門未全開禁止機械手進入」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "安全門未全開禁止機械手進入"
+          },
+          "answer": "2 s"
+        },
+        {
+          "id": "Q36",
+          "question": "互鎖「卡盤未夾緊禁止放開夾爪」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "卡盤未夾緊禁止放開夾爪"
+          },
+          "answer": "2 s"
+        },
+        {
+          "id": "Q37",
+          "question": "互鎖「停止按鈕允許」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "停止按鈕允許"
+          },
+          "answer": "2 s"
+        },
+        {
+          "id": "Q38",
+          "question": "互鎖「急停安全回路允許」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "急停安全回路允許"
+          },
+          "answer": "2 s"
+        },
+        {
+          "id": "Q39",
+          "question": "互鎖「光柵安全回路允許」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "光柵安全回路允許"
+          },
+          "answer": "2 s"
+        },
+        {
+          "id": "Q40",
+          "question": "安全功能「主軸未歸零禁止開門」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "主軸未歸零禁止開門"
+          },
+          "answer": "2 s"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "scope": "控制系統(製程設計、設備選型與計算、預算、工期、法規許可不在範圍內)",
+    "external_inputs": [
+      "CNC 加工中心與桁架上下料手臂的機械設計、行程與節拍校核",
+      "液壓三爪卡盤、氣動夾爪、輸送帶與滑門驅動元件選型與容量計算",
+      "安全迴路設計、風險評估、安全等級與安全責任分配",
+      "電氣一次配電、短路保護、線徑與盤體散熱設計",
+      "I/O 點表最終分配與端子/線號規劃",
+      "CNC 機台對接訊號定義與通訊/硬接點介面規格",
+      "現場安裝條件、治具定位方式與機械干涉確認",
+      "產能需求、良率策略與成品計數/追溯需求",
+      "法規、驗證、許可與現場職安要求"
+    ],
+    "io_estimate": {
+      "DI": 11,
+      "DQ": 10,
+      "AI": 2,
+      "AQ": 0
+    },
+    "spare_percent": 20,
+    "io_with_spare": {
+      "DI": 14,
+      "DQ": 12,
+      "AI": 3,
+      "AQ": 0
+    },
+    "rack": {
+      "name": "cnc_machine_tending_cell 控制系統建議機架(E15 規劃,待確認)",
+      "catalog": "s7_1200",
+      "cpu": "CPU 1214C DC/DC/DC",
+      "slots": {
+        "2": {
+          "model": "SM 1222 DQ16"
+        },
+        "3": {
+          "model": "SM 1231 AI4",
+          "analog": {
+            "AI.0": {
+              "range": "4-20mA",
+              "note": "主軸電流"
+            },
+            "AI.1": {
+              "range": "4-20mA",
+              "note": "系統氣壓"
+            },
+            "AI.2": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.3": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            }
+          }
+        }
+      }
+    },
+    "rack_totals": {
+      "DI": 14,
+      "DQ": 26,
+      "AI": 6,
+      "AQ": 0
+    },
+    "rack_notes": []
+  },
+  "draft": {
+    "provider": "openai",
+    "model": "gpt-5.4",
+    "round": 2,
+    "reverted": [],
+    "applied": [
+      "Q20: SPINDLE_MACHINING_TIME = 4",
+      "Q21: LOW_AIR_PRESSURE_ALARM = 4.5",
+      "Q22: DOOR_MOVE_TIMEOUT = 3",
+      "Q23: SPINDLE_OVERCURRENT_TRIP = 40",
+      "Q24: T_DOOR_MOVE_TIMEOUT = 3 s",
+      "Q25: I_StopOk contact = NC",
+      "Q25: I_StopOk active = 正常",
+      "Q25: I_StopOk fail_state = FALSE",
+      "Q26: I_EStopOk contact = NC",
+      "Q26: I_EStopOk active = 正常",
+      "Q26: I_EStopOk fail_state = FALSE",
+      "Q27: I_LightCurtainOk contact = NC",
+      "Q27: I_LightCurtainOk active = 正常",
+      "Q27: I_LightCurtainOk fail_state = FALSE",
+      "Q28: I_DoorOpenLS contact = NO",
+      "Q29: I_DoorClosedLS contact = NO",
+      "Q30: I_ChuckClamped contact = NO",
+      "Q31: I_SpindleZeroSpeed contact = NO",
+      "Q32: I_ArmHome contact = NO",
+      "Q33: I_ArmInPos contact = NO"
+    ],
+    "not_applied": [
+      {
+        "id": "Q20",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q21",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q22",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q23",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q34",
+        "msg": "不是單純的確認,也不是條件式;同意請只回答「確認」,要修改請寫「expr: 條件」(例:expr: NOT (pump AND low_level))"
+      },
+      {
+        "id": "Q35",
+        "msg": "不是單純的確認,也不是條件式;同意請只回答「確認」,要修改請寫「expr: 條件」(例:expr: NOT (pump AND low_level))"
+      },
+      {
+        "id": "Q36",
+        "msg": "不是單純的確認,也不是條件式;同意請只回答「確認」,要修改請寫「expr: 條件」(例:expr: NOT (pump AND low_level))"
+      },
+      {
+        "id": "Q37",
+        "msg": "不是單純的確認,也不是條件式;同意請只回答「確認」,要修改請寫「expr: 條件」(例:expr: NOT (pump AND low_level))"
+      },
+      {
+        "id": "Q38",
+        "msg": "不是單純的確認,也不是條件式;同意請只回答「確認」,要修改請寫「expr: 條件」(例:expr: NOT (pump AND low_level))"
+      },
+      {
+        "id": "Q39",
+        "msg": "不是單純的確認,也不是條件式;同意請只回答「確認」,要修改請寫「expr: 條件」(例:expr: NOT (pump AND low_level))"
+      },
+      {
+        "id": "Q40",
+        "msg": "看不懂責任歸屬;請寫 safety_relay(安全繼電器)、safety_plc(安全 PLC)或 plc_backup(主控 PLC 只做備援)"
+      }
+    ],
+    "kept": []
+  },
+  "signoff": {
+    "by": "Daily Engineer",
+    "date": "2026-12-29",
+    "hash": "b791c7e8536aeb83"
+  }
+}

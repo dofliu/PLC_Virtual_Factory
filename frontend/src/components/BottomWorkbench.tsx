@@ -85,7 +85,10 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
         values[k] = typeof eng === 'number' && Number.isFinite(eng) ? eng : v;
       }
     }
-    if (state.sim.adapter_mode === 'modbus_hil' && typeof state.sim.hil_status?.rtt_ms === 'number') {
+    if (
+      (state.sim.adapter_mode === 'modbus_hil' || state.sim.adapter_mode === 'opcua_hil') &&
+      typeof state.sim.hil_status?.rtt_ms === 'number'
+    ) {
       values.HIL_RTT_ms = state.sim.hil_status.rtt_ms;
     }
     wfSamplesRef.current.push({ t_s, values });
@@ -301,7 +304,9 @@ export const BottomWorkbench: React.FC<BottomWorkbenchProps> = ({
           </button>
           <span className="wb-meta">
             PLC_ST_Auto ·{' '}
-            {state?.sim.adapter_mode === 'modbus_hil'
+            {state?.sim.adapter_mode === 'opcua_hil'
+              ? `OPC UA HIL (${state?.sim.hil_status?.hil_mode === 'monitor' ? 'Monitor' : 'Control'} · ${state?.sim.hil_status?.rtt_ms ?? 0}ms${state?.sim.hil_status?.telemetry_synced ? ' · 狀態同步' : ''})`
+              : state?.sim.adapter_mode === 'modbus_hil'
               ? `Modbus HIL (${state?.sim.hil_status?.hil_mode === 'monitor' ? 'Monitor' : 'Control'} · ${state?.sim.hil_status?.rtt_ms ?? 0}ms${state?.sim.hil_status?.telemetry_synced ? ' · HR2000狀態同步' : ''})`
               : state?.sim.adapter_mode === 'http'
               ? 'HTTP'

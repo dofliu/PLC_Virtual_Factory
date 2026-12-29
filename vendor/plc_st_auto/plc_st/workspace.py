@@ -14,7 +14,8 @@
  "pous": [{"kind": "fb", "name": "FB_Valve", "file": "fb_valve.st", "scenario": "fb_valve.unit.json"},
           {"kind": "fb", "name": "FB_Pump", "requirement": "…", "scenario": {...}},
           {"kind": "program", "name": "Main", "requirement": "@main.txt", "scenario": "main.scenario.json"}]}
-每個 POU 給 `file` / `code`(既有程式,只驗證不呼叫 LLM)或 `requirement`(LLM 產生;`@檔案` 讀檔);路徑相對於 JSON 檔。
+每個 POU 給 `file` / `code`(既有程式,只驗證不呼叫 LLM)或 `requirement`(LLM 產生;`@檔案` 讀檔);路徑相對於 JSON 檔
+(`tags_csv` 可直接放點位表內容)。
 E14:頂層 `"spec": "plant.spec.json"`(控制規格,見 plc_st.spec)→ POU 的 `"unit"`(或與單元同名)對應的單元規格
 放進該 POU 的 prompt(CONTROL SPECIFICATION 區段),單元情境另加規格互鎖產生的逐週期不變式。
 """
@@ -22,7 +23,8 @@ import json
 import os
 import re
 
-from .lexer import STError, scan
+from .lexer import KEYWORDS, STError, scan
+from .textio import read_text
 
 _START = {"TYPE": ("type", "END_TYPE"), "VAR_GLOBAL": ("global", "END_VAR"), "FUNCTION": ("function", "END_FUNCTION"),
           "FUNCTION_BLOCK": ("fb", "END_FUNCTION_BLOCK"), "PROGRAM": ("program", "END_PROGRAM")}
@@ -365,10 +367,46 @@ def harness(src, name):
     return text.rstrip("\n") + "\n" + "\n".join(out) + "\n"
 
 
+def fit_scenario(scenario, src, name):
+    """情境不變式中的外殼實例名稱換成 harness 實際使用的名稱(F2f)→ 新的情境(不必改時原樣傳回)。
+    規格產生的不變式以 `uut.<內部點位>` 引用 FB 內部,名稱在程式碼還沒有時只能預測(單元名稱本身就叫 uut 時預測為 uut1),
+    而外殼的名稱取決於實際的 POU 名稱與宣告 → 原本會是 unknown member uut1.ready。"""
+    from .interpreter import INT_RANGES, SCALAR_TYPES
+    from .lexer import scan
+    from .parser import parse
+    from .scenario import _load
+    sc = _load(scenario)
+    if not isinstance(sc.get("invariants"), list):
+        return scenario
+    ast = parse(harness(src, name))
+    inst = next((d["name"] for d in ast["decls"] if d["type"].lower() == name.lower()), None)
+    if inst is None:                                        # FUNCTION:沒有實例
+        return scenario
+    own = {d["name"].lower() for d in ast["decls"] if d["type"].upper() not in SCALAR_TYPES and d["type"].upper() not in INT_RANGES}  # 真的有成員的名稱
+
+    def fit(text):
+        out, pos, prev, toks = [], 0, "", scan(text)
+        for k, (tk, t, a, b) in enumerate(toks):
+            if tk == "id" and prev != "." and re.fullmatch(r"uut\d*", t, re.I) and t.lower() not in own and k + 1 < len(toks) and toks[k + 1][1] == ".":
+                out += [text[pos:a], inst]
+                pos = b
+            prev = t
+        return "".join(out) + text[pos:]
+
+    def one(x):
+        if isinstance(x, str):
+            return fit(x)
+        return dict(x, expr=fit(x["expr"])) if isinstance(x, dict) and isinstance(x.get("expr"), str) else x
+    return dict(sc, invariants=[one(x) for x in sc["invariants"]])
+
+
 def unit_test(src, name, scenario, profile=None, fast=True):
     """以 FB / FUNCTION 的單元測試外殼執行情境(格式同 scenario.py,名稱用 FB 的參數名稱)。"""
+    from .coverage import only
     from .scenario import run_scenario_full
-    return run_scenario_full(harness(src, name), scenario, profile=profile, fast=fast)
+    res = run_scenario_full(harness(src, name), fit_scenario(scenario, src, name), profile=profile, fast=fast)
+    res["coverage"] = only(res["coverage"], name)
+    return res
 
 
 # ---------------------------------------------------------------- LLM 逐一產生
@@ -446,12 +484,15 @@ def _select(raw, kind, name, verified):
                             f"(it contained: {got})")
     for c in keep:
         c["text"] = c["text"].strip("\n") + "\n"
+    if kind == "program" and target["name"] and target["name"].lower() != name.lower():
+        notes.append(f"the answer names the PROGRAM {target['name']}, but the workspace calls it {name}; merged code and exports use {target['name']}")
     return _join(keep).lstrip("\n"), notes, None
 
 
-def evaluate_pou(code, kind, name, verified="", vendor="iec", scenario=None, notes=(), missing=None):
-    """檢查一個 POU:code 在前、已驗證 POU 接在後面(行號與 code 相同)一起 check;error 才跑情境
+def evaluate_pou(code, kind, name, verified="", vendor="iec", scenario=None, notes=(), missing=None, extra_check=None):
+    """檢查一個 POU:code 在前、已驗證 POU 接在後面(行號與 code 相同)一起 check;沒有 error 才跑情境
     (FB / FUNCTION 用單元測試外殼)。已驗證 POU 範圍內的 warning 不重複列出,error 標示來源。
+    E16b:extra_check(原始碼) → list[Issue](spec_assets.pou_check:與控制規格一致),error 同樣要修正。
     回傳 (issues, scenario_result|None)。"""
     from .checker import Issue, check
     if missing:
@@ -466,6 +507,8 @@ def evaluate_pou(code, kind, name, verified="", vendor="iec", scenario=None, not
             i = Issue("error", 0, f"(in the verified POUs, line {i.line - n_code}) {i.msg}")
         issues.append(i)
     issues += [Issue("warning", 0, n) for n in notes]
+    if extra_check is not None and not any(i.severity == "error" and i.msg.startswith("syntax") for i in issues):
+        issues += [i for i in extra_check(full) if i.line <= n_code]
     result = None
     if scenario is not None and not any(i.severity == "error" for i in issues):
         from .scenario import failures, run_scenario_full
@@ -473,7 +516,8 @@ def evaluate_pou(code, kind, name, verified="", vendor="iec", scenario=None, not
             result = (run_scenario_full(full, scenario, profile=vendor) if kind == "program"
                       else unit_test(full, name, scenario, profile=vendor))
         except STError as e:
-            issues.append(Issue("error", 0, f"scenario could not run: {e}"))
+            from .llm import unknown_hint
+            issues.append(Issue("error", 0, f"scenario could not run: {e}{unknown_hint(e) if kind == 'program' else ''}"))
         else:
             for f in failures(result["steps"]):
                 if "cycle" in f:
@@ -485,7 +529,7 @@ def evaluate_pou(code, kind, name, verified="", vendor="iec", scenario=None, not
     return issues, result
 
 
-def verify_pou(code, kind, name, verified="", vendor="iec", scenario=None):
+def verify_pou(code, kind, name, verified="", vendor="iec", scenario=None, extra_check=None):
     """既有程式碼(不呼叫 LLM)的單一 POU 驗證(CLI 工作區的 `file` / `code`、E8b UI 的「使用既有程式碼」):
     取出目標 POU(重寫已驗證 POU、多餘的 PROGRAM 丟掉並警告;缺少目標 POU 為 error)→ 與已驗證 POU 一起 check
     → 沒有 error 時跑單元(FB / FUNCTION)或整合(PROGRAM)情境。回傳 (code, issues, scenario_result|None)。"""
@@ -494,34 +538,42 @@ def verify_pou(code, kind, name, verified="", vendor="iec", scenario=None):
     notes = [n.replace("the answer", "the given code") for n in notes]
     if missing:
         missing = missing.replace("the answer", "the given code")
-    issues, res = evaluate_pou(code, kind, name, verified, vendor, scenario, notes, missing)
+    issues, res = evaluate_pou(code, kind, name, verified, vendor, scenario, notes, missing, extra_check)
     return code, issues, res
 
 
 def generate_pou(provider, kind, name, requirement, verified="", tags_text="", vendor="iec", context=None,
-                 max_rounds=3, scenario=None, on_round=None, spec_text=None):
-    """產生單一 POU → check(+ 單元情境)→ error 回饋 LLM 修正,最多 max_rounds 次。
+                 max_rounds=3, scenario=None, on_round=None, spec_text=None, extra_check=None):
+    """產生單一 POU → check(+ 單元情境)→ error 回饋 LLM 修正,最多 max_rounds 次(llm.repair_loop)。
     回傳 (code, issues, rounds, scenario_result);code 只含本次 POU(與 LLM 新增的輔助定義),不含已驗證 POU。"""
-    from .llm import build_repair_prompt, extract_st
+    from .llm import extract_st, repair_loop
     kind = kind_of(kind)
     system, user = pou_prompt(kind, name, requirement, verified, tags_text, vendor, context, spec_text)
+    if extra_check is None and kind == "program" and tags_text.strip():
+        from .tags import check_tags
+        extra_check = lambda code: check_tags(tags_text, code)  # noqa: E731
 
     def attempt(prompt):
         code, notes, missing = _select(extract_st(provider.complete(system, prompt), kind), kind, name, verified)
-        issues, res = evaluate_pou(code, kind, name, verified, vendor, scenario, notes, missing)
+        issues, res = evaluate_pou(code, kind, name, verified, vendor, scenario, notes, missing, extra_check)
         return code, issues, res
 
-    code, issues, res = attempt(user)
-    rounds = 0
-    if on_round:
-        on_round(rounds, code, issues)
-    while rounds < max_rounds and any(i.severity == "error" for i in issues):
-        rounds += 1
-        errors = [i for i in issues if i.severity == "error"]
-        code, issues, res = attempt(build_repair_prompt(user, code, errors, KIND_WORD[kind]))
-        if on_round:
-            on_round(rounds, code, issues)
+    (code, issues, res), rounds = repair_loop(attempt, user, max_rounds, on_round, KIND_WORD[kind])
     return code, issues, rounds, res
+
+
+def pou_name_error(name):
+    """POU 名稱不能用的原因;可以用 → None。保留字會讓產生的程式無法編譯;與標準型別 / 功能塊同名(例 FUNCTION_BLOCK TON)
+    會蓋掉標準功能,其他 POU 的計時器跟著變樣。"""
+    from .interpreter import FB_TYPES, INT_RANGES, SCALAR_TYPES
+    nm = str(name or "").strip()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nm):
+        return f"name {nm!r} is not a valid identifier"
+    if nm.upper() in KEYWORDS:
+        return f"name {nm} is a reserved word"
+    if nm.upper() in set(FB_TYPES) | set(INT_RANGES) | SCALAR_TYPES:
+        return f"name {nm} is a standard type / function block and would hide it"
+    return None
 
 
 def plan_check(pous):
@@ -537,8 +589,8 @@ def plan_check(pous):
             raise STError(f"pous[{n}]: unknown field(s) {', '.join(sorted(bad))}")
         kind = kind_of(p.get("kind"))
         name = str(p.get("name") or ("Main" if kind == "program" else "")).strip()
-        if not re.fullmatch(r"[A-Za-z_]\w*", name):
-            raise STError(f"pous[{n}]: name {name!r} is not a valid identifier")
+        if pou_name_error(name):
+            raise STError(f"pous[{n}]: {pou_name_error(name)}")
         if name.lower() in names:
             raise STError(f"pous[{n}]: duplicate POU name {name}")
         names.add(name.lower())
@@ -556,6 +608,15 @@ def plan_check(pous):
     if progs and progs[0] != len(out) - 1:
         raise STError(f"PROGRAM {out[progs[0]]['name']} must be the last POU (it is assembled from the verified POUs)")
     return out
+
+
+def _order_hint(code, name, plan):
+    """驗證未通過的 POU 用到排在後面的 POU → 直接說要調整順序(原本只看到型別未定義)。"""
+    from .checker import Issue
+    text = re.sub(r"\(\*[\s\S]*?\*\)|//[^\n]*", " ", code)
+    k = next(i for i, p in enumerate(plan) if p["name"] == name)
+    late = [p["name"] for p in plan[k + 1:] if p["kind"] != "program" and re.search(rf"\b{p['name']}\b", text, re.I)]
+    return [Issue("error", 0, f"{name} uses {', '.join(late)}, listed after it in the workspace; list the POUs it uses first")] if late else []
 
 
 def generate_workspace(provider, pous, tags_text="", vendor="iec", context_for=None, max_rounds=3, on_event=None,
@@ -583,14 +644,16 @@ def generate_workspace(provider, pous, tags_text="", vendor="iec", context_for=N
     for p in plan:
         kind, name = p["kind"], p["name"]
         emit({"type": "pou_start", "kind": kind, "name": name, "source": "given" if p.get("code") else "llm"})
-        scen, spec_text = p.get("scenario"), None
-        if name in units:
-            from .spec_assets import merge_invariants, prompt_section
-            spec_text = prompt_section(spec, units[name])
-            if scen is not None:
-                scen = merge_invariants(scen, spec, units[name])
+        scen, spec_text, extra = p.get("scenario"), None, None
+        if spec is not None and kind in ("fb", "function", "program"):
+            from .spec_assets import merge_invariants, pou_check, prompt_section
+            extra = pou_check(spec, name, units[name]["name"] if name in units else None)
+            if name in units:
+                spec_text = prompt_section(spec, units[name])
+                if scen is not None:                    # FB 的單元測試外殼看不到 FB 內部常數 → 不變式中的常數換成數值
+                    scen = merge_invariants(scen, spec, units[name], inline=kind != "program")
         if p.get("code"):
-            code, issues, res = verify_pou(p["code"], kind, name, verified, vendor, scen)
+            code, issues, res = verify_pou(p["code"], kind, name, verified, vendor, scen, extra)
             rounds, source = 0, "given"
         else:
             if provider is None:
@@ -600,8 +663,10 @@ def generate_workspace(provider, pous, tags_text="", vendor="iec", context_for=N
             def on_round(n, c, iss, _name=name):
                 emit({"type": "pou_round", "name": _name, "round": n, "code": c, "issues": iss})
             code, issues, rounds, res = generate_pou(provider, kind, name, p["requirement"], verified, tags_text,
-                                                     vendor, ctx, max_rounds, scen, on_round, spec_text)
+                                                     vendor, ctx, max_rounds, scen, on_round, spec_text, extra)
             source = "llm"
+        if any(i.severity == "error" for i in issues):
+            issues = _order_hint(code, name, plan) + issues
         item = {"kind": kind, "name": name, "source": source, "code": code, "issues": issues, "rounds": rounds,
                 "scenario": res}
         results.append(item)
@@ -610,26 +675,27 @@ def generate_workspace(provider, pous, tags_text="", vendor="iec", context_for=N
             return {"ok": False, "failed": name, "pous": results, "code": None, "issues": issues}
         verified = code if not verified.strip() else merge([("verified", verified), (name, code)])
     final = merge([(r["name"], r["code"]) for r in results])
+    if units:                                                       # 同 Web UI 合併:檔頭附每個單元的點位極性與安全責任(E17)
+        from .spec_assets import apply_headers
+        final = apply_headers(final, spec, units.values())
     return {"ok": True, "failed": None, "pous": results, "code": final, "issues": check(final, vendor)}
 
 
 def load_workspace(path):
     """讀工作區 JSON:`file` / `@需求檔` / 情境檔 / 點位表路徑相對於 JSON 檔,回傳 (設定 dict, pous)。"""
     base = os.path.dirname(os.path.abspath(path))
-    with open(path, encoding="utf-8") as f:
-        try:
-            spec = json.load(f)
-        except json.JSONDecodeError as e:
-            raise STError(f"{path}: invalid JSON: {e}") from None
+    try:
+        spec = json.loads(read_text(path))
+    except json.JSONDecodeError as e:
+        raise STError(f"{path}: invalid JSON: {e}") from None
     if not isinstance(spec, dict):
         raise STError(f"{path}: workspace must be a JSON object with \"pous\"")
-    bad = set(spec) - {"profile", "tags", "max_rounds", "pous", "description", "spec"}
+    bad = set(spec) - {"profile", "tags", "tags_csv", "max_rounds", "pous", "description", "spec"}
     if bad:
         raise STError(f"{path}: unknown field(s) {', '.join(sorted(bad))}")
 
-    def read(rel, enc="utf-8"):
-        with open(os.path.join(base, rel), encoding=enc) as fh:
-            return fh.read()
+    def read(rel):
+        return read_text(os.path.join(base, rel))
 
     pous = []
     for p in spec.get("pous") or []:
@@ -642,8 +708,10 @@ def load_workspace(path):
             if isinstance(p.get("scenario"), str):
                 p["scenario"] = read(p["scenario"])
         pous.append(p)
+    if spec.get("tags_csv"):  # E16b:點位表內容直接寫在 JSON(plc-st spec workspace 產生的單檔工作區)
+        spec["tags_text"] = str(spec["tags_csv"])
     if spec.get("tags"):
-        spec["tags_text"] = read(spec["tags"], "utf-8-sig")
+        spec["tags_text"] = read(spec["tags"])
     if spec.get("spec"):  # E14:控制規格(路徑相對於工作區 JSON,或直接內嵌)
         from .spec import load_spec
         sp = spec["spec"]

@@ -55,11 +55,13 @@ from ..spec_studio import (
     load_spec_example,
     merge_spec_invariants,
     refine_spec_with_answers,
+    replan_spec,
     sign_spec,
     spec_to_prompt_block,
     spec_to_safety_assumptions,
     spec_to_scenario_skeleton,
     spec_to_tags_csv,
+    spec_to_workspace,
     validate_spec,
 )
 from ..spec_studio.advanced_services import (
@@ -76,6 +78,7 @@ from ..plc_adapter import (
     DirectPLCAdapter,
     PLCAdapterError,
     VirtualPLCModbusGateway,
+    VirtualPLCOpcUaGateway,
     create_adapter,
 )
 from ..plc_adapter.hw_bridge import (
@@ -130,6 +133,8 @@ class AdapterSwitchRequest(BaseModel):
     modbus_host: str = "127.0.0.1"
     modbus_port: int = Field(default=502, ge=1, le=65535)
     modbus_unit_id: int = Field(default=1, ge=0, le=255)
+    opcua_endpoint: str = "opc.tcp://127.0.0.1:4840"
+    opcua_ns: int = Field(default=3, ge=1, le=255)
     hil_mode: str = "control"
 
 
@@ -232,6 +237,16 @@ class SpecGenerateSTRequest(BaseModel):
     profile: str = "siemens-s7-1200"
     api_key: str | None = None
     base_url: str | None = None
+
+
+class SpecReplanRequest(BaseModel):
+    spec: dict[str, Any]
+    spare: float | None = Field(default=None, ge=0.0, le=200.0)
+
+
+class SpecToWorkspaceRequest(BaseModel):
+    spec: dict[str, Any]
+    program: str = "Main"
 
 
 class AIRefineSceneRequest(BaseModel):
@@ -348,6 +363,7 @@ def create_app(
     job_manager = BuildJobManager()
     rag_service = RAGService()
     hil_gateway_holder: dict[str, VirtualPLCModbusGateway | None] = {"gw": None}
+    opcua_gateway_holder: dict[str, VirtualPLCOpcUaGateway | None] = {"gw": None}
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -367,7 +383,7 @@ def create_app(
                     if steps > 0:
                         max_steps = (
                             5
-                            if runner.adapter.mode == "modbus_hil"
+                            if runner.adapter.mode in ("modbus_hil", "opcua_hil")
                             else max(5, min(25, math.ceil(runner.speed_scale * 1.5)))
                         )
                         steps = min(steps, max_steps)
@@ -389,6 +405,9 @@ def create_app(
             if hil_gateway_holder["gw"] is not None:
                 hil_gateway_holder["gw"].close()
                 hil_gateway_holder["gw"] = None
+            if opcua_gateway_holder["gw"] is not None:
+                opcua_gateway_holder["gw"].close()
+                opcua_gateway_holder["gw"] = None
             runner.close()
 
     app = FastAPI(
@@ -432,6 +451,10 @@ def create_app(
             runner.switch_scene(new_scene)
             if hil_gateway_holder["gw"] is not None:
                 hil_gateway_holder["gw"].reload(runner.st_code, runner.wiring_map, runner.scene.scene_id)
+            if opcua_gateway_holder["gw"] is not None:
+                opcua_gateway_holder["gw"].reload(runner.st_code, runner.wiring_map, runner.scene.scene_id)
+                if runner.adapter.mode == "opcua_hil":
+                    runner.adapter.load(runner.st_code, scan_ms=runner.scan_ms)
         except (KeyError, PLCAdapterError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         state = await _push_state()
@@ -564,6 +587,20 @@ def create_app(
     async def api_spec_check(req: SpecCheckRequest) -> dict[str, Any]:
         try:
             return {"ok": True, **validate_spec(req.spec)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/replan")
+    async def api_spec_replan(req: SpecReplanRequest) -> dict[str, Any]:
+        try:
+            return {"ok": True, **replan_spec(req.spec, spare=req.spare)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/spec/to_workspace")
+    async def api_spec_to_workspace(req: SpecToWorkspaceRequest) -> dict[str, Any]:
+        try:
+            return spec_to_workspace(req.spec, program=req.program)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -773,17 +810,48 @@ def create_app(
 
     @app.get("/api/hil/status")
     async def api_hil_status() -> dict[str, Any]:
-        """Return live Modbus TCP HIL connection telemetry and local test gateway status."""
+        """Return live Modbus TCP / OPC UA HIL connection telemetry and local test gateway status."""
         hil_status = (
             runner.adapter.get_hil_status() if hasattr(runner.adapter, "get_hil_status") else None
         )
         gw = hil_gateway_holder["gw"]
+        ogw = opcua_gateway_holder["gw"]
         return {
             "ok": True,
             "adapter_mode": runner.adapter.mode,
             "hil": hil_status,
             "test_gateway": gw.status() if gw is not None else {"running": False},
+            "opcua_gateway": ogw.status() if ogw is not None else {"running": False},
         }
+
+    @app.post("/api/hil/opcua_gateway/start")
+    async def api_hil_opcua_gateway_start(req: HilGatewayStartRequest) -> dict[str, Any]:
+        """Launch or reload the built-in VirtualPLC OPC UA Server Gateway for local HIL testing."""
+        ogw = opcua_gateway_holder["gw"]
+        if ogw is not None:
+            ogw.reload(runner.st_code, runner.wiring_map, runner.scene.scene_id)
+        else:
+            try:
+                ogw = VirtualPLCOpcUaGateway(
+                    st_code=runner.st_code,
+                    wiring_map=runner.wiring_map,
+                    scene_id=runner.scene.scene_id,
+                    host=req.host,
+                    port=req.port,
+                    scan_ms=runner.scan_ms,
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"啟動測試 OPC UA 閘道失敗: {exc}") from exc
+            opcua_gateway_holder["gw"] = ogw
+        return {"ok": True, "gateway": ogw.status()}
+
+    @app.post("/api/hil/opcua_gateway/stop")
+    async def api_hil_opcua_gateway_stop() -> dict[str, Any]:
+        ogw = opcua_gateway_holder["gw"]
+        if ogw is not None:
+            ogw.close()
+            opcua_gateway_holder["gw"] = None
+        return {"ok": True, "gateway": {"running": False}}
 
     @app.post("/api/hil/test_gateway/start")
     async def api_hil_test_gateway_start(req: HilGatewayStartRequest) -> dict[str, Any]:
@@ -1085,6 +1153,8 @@ def create_app(
                 modbus_host=req.modbus_host,
                 modbus_port=req.modbus_port,
                 modbus_unit_id=req.modbus_unit_id,
+                opcua_endpoint=req.opcua_endpoint,
+                opcua_ns=req.opcua_ns,
                 hil_mode=req.hil_mode,
             )
         except PLCAdapterError as exc:

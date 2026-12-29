@@ -154,6 +154,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
   const [rackSuggestion, setRackSuggestion] = useState<RackSuggestion | null>(null);
   const [revertedItems, setRevertedItems] = useState<Array<{ unit?: string; item?: string; field?: string; llm_value?: unknown; reason?: string }>>([]);
   const [specPlan, setSpecPlan] = useState<{ external_inputs?: string[]; rack_notes?: string[] } | null>(null);
+  const [planStale, setPlanStale] = useState(false);
+  const [analogScales, setAnalogScales] = useState<Record<string, { raw_min: number; raw_max: number; eng_min: number; eng_max: number; unit: string }>>({});
+  const [externalWorkspace, setExternalWorkspace] = useState<{ label: string; pous: Array<{ kind: string; name: string; code: string }>; warnings?: string[] } | null>(null);
   const [timeScalePlan, setTimeScalePlan] = useState<{ time_scale: number; estimated_cycle_s: number; reason: string } | null>(null);
   const [programIssues, setProgramIssues] = useState<SpecIssue[]>([]);
   const [programOk, setProgramOk] = useState<boolean | null>(null);
@@ -276,6 +279,8 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
     setRackSuggestion(d.recommended_rack ?? null);
     setRevertedItems(Array.isArray(d.reverted) ? d.reverted : []);
     setSpecPlan(d.plan ?? d.spec?.plan ?? null);
+    setPlanStale(Boolean(d.plan_stale));
+    setAnalogScales(d.analog_scales && typeof d.analog_scales === 'object' ? d.analog_scales : {});
     setTimeScalePlan(d.time_scale_plan ?? null);
   };
 
@@ -482,6 +487,47 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
       if (!r.ok) throw new Error(d.detail || '衍生資產失敗');
       setArtifacts(d);
       setTab('artifacts');
+    } catch (e: any) {
+      setErrorMsg(e.message || String(e));
+    }
+  };
+
+  const handleReplanRack = async () => {
+    if (!spec) return;
+    setErrorMsg('');
+    try {
+      const r = await fetch('/api/spec/replan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spec }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || '重算機架失敗');
+      applyCheckPayload(d);
+      setSuccessMsg((d.replan_notes || []).join('；') || '已依最新 I/O 重新規劃 S7-1200 機架');
+    } catch (e: any) {
+      setErrorMsg(e.message || String(e));
+    }
+  };
+
+  const handleSpecToWorkspace = async () => {
+    if (!spec) return;
+    setErrorMsg('');
+    try {
+      const r = await fetch('/api/spec/to_workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spec, program: 'Main' }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || '轉換多 POU 工作區失敗');
+      setExternalWorkspace({
+        label: spec.project || 'Spec',
+        pous: Array.isArray(d.pous) ? d.pous : [],
+        warnings: Array.isArray(d.warnings) ? d.warnings : [],
+      });
+      setTab('workspace');
+      setSuccessMsg(`已依控制規格建立 ${(d.pous || []).length} 個 POU 骨架`);
     } catch (e: any) {
       setErrorMsg(e.message || String(e));
     }
@@ -700,6 +746,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               />
             ) : tab === 'workspace' ? (
               <MultiPOUWorkspaceTab
+                externalWorkspace={externalWorkspace}
                 onMergedST={(merged) => {
                   setStCode(merged);
                   setTab('st');
@@ -1160,6 +1207,28 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
             ) : (
               <div className="rail-sub">載入規格後自動計算</div>
             )}
+            {Object.keys(analogScales).length > 0 && (
+              <div className="rail-sub" style={{ marginTop: 6, fontSize: 11 }}>
+                類比工程換算：
+                {Object.entries(analogScales)
+                  .slice(0, 3)
+                  .map(([addr, sc]) => `${addr} (${sc.eng_min}~${sc.eng_max}${sc.unit})`)
+                  .join(' · ')}
+              </div>
+            )}
+            {planStale && (
+              <div className="rail-sub" style={{ marginTop: 6, color: '#b45309', fontWeight: 600 }}>
+                ⚠ I/O 已異動，機架建議需重新規劃
+              </div>
+            )}
+            <button
+              className="spec-btn full"
+              style={{ marginTop: 6 }}
+              disabled={!spec}
+              onClick={handleReplanRack}
+            >
+              {planStale ? '重新規劃機架 (含 20% 預留)' : '重算 S7-1200 機架'}
+            </button>
           </div>
 
           <div className="spec-rail-card">
@@ -1194,6 +1263,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
             )}
             <button className="spec-btn full" disabled={!spec} onClick={handleDeriveArtifacts}>
               產生 E14 派生資產（點位/情境/假設）
+            </button>
+            <button className="spec-btn full" disabled={!spec} onClick={handleSpecToWorkspace}>
+              轉為多 POU 工作區骨架 (E16)
             </button>
             <button className="spec-btn primary full" disabled={busy || !spec} onClick={handleLaunch3D}>
               帶規格進入 3D 虛擬試車

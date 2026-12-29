@@ -163,11 +163,16 @@ def _fetch_live_models_for_provider(provider: str, api_key: str) -> tuple[list[s
                 break
         if not seen:
             raise RuntimeError("No OpenAI chat models returned")
-        # Pick newest non-pro/non-codex flagship gpt-5/gpt-4.1 model as default
+        # Pick newest non-pro/non-codex/non-astra flagship gpt-5/gpt-6 model as default
         preferred = [
             m
             for m in seen
-            if m.startswith("gpt-") and "pro" not in m and "codex" not in m and "mini" not in m and "nano" not in m
+            if m.startswith("gpt-")
+            and "pro" not in m
+            and "codex" not in m
+            and "astra" not in m
+            and "mini" not in m
+            and "nano" not in m
         ]
         default = preferred[0] if preferred else seen[0]
         return seen, default
@@ -362,7 +367,7 @@ def call_llm(
         elif prov == "openai":
             import openai
 
-            kwargs = {"api_key": key, "timeout": 180.0}
+            kwargs = {"api_key": key, "timeout": 180.0, "max_retries": 0}
             if base_url and base_url.strip():
                 kwargs["base_url"] = base_url.strip()
             client = openai.OpenAI(**kwargs)

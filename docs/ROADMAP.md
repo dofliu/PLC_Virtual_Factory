@@ -25,6 +25,6 @@
 ### 4. 雙系統產品化整合（Unified Studio Shell） ✅ 已完成
 - 保留 `PLC_ST_Auto` 與 `PLC_Virtual_Factory` 底層雙模組解耦架構，於最上層建立統一桌面/Web 產品殼層，提供「設計視角（Design Studio）」與「3D 虛擬試車視角（Virtual Commissioning）」一鍵無縫切換。
 
-### 5. Live HIL 硬體在環整合
+### 5. Live HIL 硬體在環整合 ✅ 已完成
 - **Modbus TCP Live HIL（Control / Monitor + HR 2000 狀態鏡像 + RTT / 工程單位波形）**：✅ 已完成。
-- **OPC UA Live HIL 連線驅動 3D**：⏳ 規劃中（目前提供點位表 `hil_bridge.py`）。
+- **OPC UA Live HIL 連線驅動 3D（`asyncua` Control / Monitor + `ns=3;s="<scene>"."<tag>"` + 狀態鏡像 + 內建測試閘道）**：✅ 已完成。

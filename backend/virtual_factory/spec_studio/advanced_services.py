@@ -191,6 +191,7 @@ def list_workspace_examples() -> list[dict[str, Any]]:
     for key, label in [
         ("tank", "儲槽轉送站 (TYPE + FB_Valve + Main)"),
         ("lift4", "四柱同步升降平台 (4 軸 FB_Axis 陣列 + S7-1200 機架)"),
+        ("geothermal", "地熱閃蒸發電輔助站 (E17 多 POU 範例)"),
     ]:
         fp = samples_dir / f"workspace_{key}.json"
         if fp.is_file():
@@ -200,7 +201,7 @@ def list_workspace_examples() -> list[dict[str, Any]]:
 
 def load_workspace_example(example_id: str) -> dict[str, Any]:
     root = _ensure_plc_st()
-    key = "tank" if example_id == "tank" else "lift4" if example_id == "lift4" else ""
+    key = example_id if example_id in ("tank", "lift4", "geothermal") else ""
     if not key:
         raise FileNotFoundError(f"未知的工作區範例: {example_id}")
     fp = root / "plc_st" / "samples" / f"workspace_{key}.json"

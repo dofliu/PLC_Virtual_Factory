@@ -53,6 +53,13 @@ def _spec_draft_mod():
     return draft_mod
 
 
+def _spec_edit_mod():
+    _ensure_plc_st_importable()
+    import plc_st.spec_edit as edit_mod
+
+    return edit_mod
+
+
 def _select_unit(spec: dict[str, Any], unit_name: str | None = None) -> dict[str, Any]:
     units = spec.get("units") or []
     if not units:
@@ -444,6 +451,26 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
     state, msg = sp.signoff_state(spec)
     draft_meta = spec.get("draft") if isinstance(spec.get("draft"), dict) else {}
     issues = list(report.get("issues", [])) + check_spec_timing_conflicts(spec)
+    plan_stale_flag = False
+    analog_scales_map: dict[str, Any] = {}
+    try:
+        plan_stale_flag = bool(_spec_edit_mod().plan_stale(spec))
+    except Exception:
+        plan_stale_flag = False
+    try:
+        raw_scales = sp.analog_scales(spec)
+        analog_scales_map = {
+            addr: {
+                "raw_min": vals[0],
+                "raw_max": vals[1],
+                "eng_min": vals[2],
+                "eng_max": vals[3],
+                "unit": vals[4],
+            }
+            for addr, vals in raw_scales.items()
+        }
+    except Exception:
+        analog_scales_map = {}
     return {
         "spec": spec,
         "spec_hash": sp.spec_hash(spec),
@@ -457,7 +484,32 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
         "io_summary": _count_io(spec),
         "reverted": list(draft_meta.get("reverted") or []),
         "plan": spec.get("plan"),
+        "plan_stale": plan_stale_flag,
+        "analog_scales": analog_scales_map,
         "time_scale_plan": compute_spec_time_scale(spec),
+    }
+
+
+def replan_spec(spec_input: dict[str, Any], spare: float | None = None) -> dict[str, Any]:
+    """Re-run upstream E16 `plc_st.spec_edit.replan` after I/O table edits."""
+    se = _spec_edit_mod()
+    replanned, notes = se.replan(spec_input, spare=spare)
+    res = validate_spec(replanned)
+    res["replan_notes"] = list(notes)
+    return res
+
+
+def spec_to_workspace(spec_input: dict[str, Any], program: str = "Main") -> dict[str, Any]:
+    """Convert a control spec into a Multi-POU workspace bundle via upstream `plc_st.spec_edit.workspace_from_spec`."""
+    se = _spec_edit_mod()
+    ws = se.workspace_from_spec(spec_input, program=program or "Main")
+    return {
+        "ok": True,
+        "program": ws.get("program", program or "Main"),
+        "pous": list(ws.get("pous") or []),
+        "tags_csv": str(ws.get("tags_csv") or ""),
+        "rack": ws.get("rack"),
+        "warnings": list(ws.get("warnings") or []),
     }
 
 

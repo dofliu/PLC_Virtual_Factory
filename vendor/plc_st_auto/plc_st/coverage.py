@@ -107,7 +107,7 @@ def report(ast, cov):
                 n = rec["hits"].get((ai, li), 0)
                 items.append({"label": _fmt(lo) if hi is None else f"{_fmt(lo)}..{_fmt(hi)}",
                               "line": arm_lines[ai] if ai < len(arm_lines) else ln, "covered": n > 0, "hits": n})
-        if s[3]:
+        if s[3] or (len(s) > 6 and s[6]):
             n = rec["hits"].get("else", 0)
             items.append({"label": "ELSE", "line": (s[6] if len(s) > 6 else 0) or ln, "covered": n > 0, "hits": n})
         total += len(items)
@@ -117,6 +117,15 @@ def report(ast, cov):
                       "unmatched": [_value_text(v, s, ast) for v in rec["unmatched"]]})
     return {"total": total, "covered": covered,
             "percent": round(covered * 100.0 / total, 1) if total else None, "cases": cases}
+
+
+def only(rep, pou):
+    """只留下一個 POU 的覆蓋率(E17):單元情境只負責受測的 FB,一起載入的其他已驗證 FB 不列入
+    (原本工作區第 3 個 FB 會把前面 FB 的 CASE 也算進分母,全走過仍顯示 40%)。"""
+    cases = [c for c in rep["cases"] if str(c["pou"]).lower() == str(pou).lower()]
+    total = sum(len(c["items"]) for c in cases)
+    covered = sum(it["covered"] for c in cases for it in c["items"])
+    return {**rep, "total": total, "covered": covered, "percent": round(covered * 100.0 / total, 1) if total else None, "cases": cases}
 
 
 def summary_lines(rep):

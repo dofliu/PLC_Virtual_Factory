@@ -3434,6 +3434,7 @@ html, body, #root {
   display: grid;
   grid-template-columns: 38px 3px 1fr 3px;
   align-items: center;
+  flex-shrink: 0;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 5px;

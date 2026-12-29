@@ -1,0 +1,365 @@
+{
+  "scene_name": "CELL-AI · CNC 加工中心自動上下料工作站",
+  "description": "毛胚由入料輸送帶供料，線性桁架手臂完成 CNC 機台上下料與夾持搬運，成品經前景出料輸送帶送出。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1214C DC/DC/DC"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "插槽 2 · SM 1222 DQ16"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "插槽 3 · SM 1231 AI4"
+    }
+  ],
+  "faults": [
+    {
+      "id": "spindle_overcurrent",
+      "label": "主軸過電流",
+      "description": "加工中主軸電流異常升高，電流達 42A 以上，觸發過載警報。",
+      "category": "electrical"
+    },
+    {
+      "id": "low_air_pressure",
+      "label": "低氣壓",
+      "description": "系統氣壓降至 3.8 bar 以下，夾爪與氣動門動作風險升高。",
+      "category": "electrical"
+    },
+    {
+      "id": "door_jam",
+      "label": "安全門卡滯",
+      "description": "CNC 防爆滑門開閉逾時，門未在規定時間內到位。",
+      "category": "mechanical"
+    },
+    {
+      "id": "light_curtain_blocked",
+      "label": "光柵遮斷",
+      "description": "安全光柵 NC 迴路中斷，進入安全鏈異常警報。",
+      "category": "sensor"
+    },
+    {
+      "id": "estop_pressed",
+      "label": "急停觸發",
+      "description": "急停 NC 迴路斷開，設備立即進入異常停機。",
+      "category": "electrical"
+    },
+    {
+      "id": "chuck_unclamped_fault",
+      "label": "卡盤鬆脫異常",
+      "description": "卡盤夾持命令發出後未於預期內回授夾緊，存在工件鬆脫風險。",
+      "category": "mechanical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "5": "INFEED (毛胚進料)",
+    "10": "DOOR_OPENING (開門中)",
+    "20": "LOAD_TO_CHUCK (上料至卡盤)",
+    "30": "CLAMP_AND_RETRACT (夾緊與退回)",
+    "40": "DOOR_CLOSING (關門中)",
+    "50": "MACHINING (加工中)",
+    "60": "STOP_STABLE_AND_OPEN (停主軸待開門)",
+    "70": "UNLOAD_TO_OUTFEED (下料至出料帶)",
+    "80": "RETURN_HOME (手臂回原點)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "安全光柵遮斷",
+    "3": "主軸過電流",
+    "4": "系統低氣壓",
+    "5": "安全門開門逾時",
+    "6": "安全門關門逾時",
+    "7": "卡盤夾持異常"
+  },
+  "hud_metrics": [
+    {
+      "label": "主軸電流",
+      "key": "AI_SpindleCurrent",
+      "source": "plc",
+      "unit": "A",
+      "sub": "加工負載"
+    },
+    {
+      "label": "系統氣壓",
+      "key": "AI_AirPressure",
+      "source": "plc",
+      "unit": "bar",
+      "sub": "氣源狀態"
+    },
+    {
+      "label": "門狀態",
+      "key": "door_open_ratio",
+      "source": "custom",
+      "unit": "",
+      "sub": "0=關 1=開"
+    },
+    {
+      "label": "手臂伸出",
+      "key": "arm_extend_ratio",
+      "source": "custom",
+      "unit": "",
+      "sub": "0=縮回 1=伸出"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 補充進料",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "清空成品",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "infeed_conveyor",
+      "label": "毛胚入料輸送帶",
+      "category": "actuator",
+      "worldAnchor": [
+        -2.2,
+        0.15,
+        0.6
+      ],
+      "highlightRadius": 0.42,
+      "tags": [
+        "Q_InfeedConvRun"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.0"
+      ],
+      "description": "左側鋁合金圓柱毛胚自動進料輸送帶"
+    },
+    {
+      "id": "gantry_arm",
+      "label": "線性桁架上下料手臂",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.25,
+        0.1
+      ],
+      "highlightRadius": 0.65,
+      "tags": [
+        "Q_ArmExtend",
+        "Q_GripperClose",
+        "I_ArmHome",
+        "I_ArmInPos"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.1",
+        "DQ.2",
+        "DI.9",
+        "DI.10"
+      ],
+      "description": "中央桁架手臂負責伸縮、夾持並搬運毛胚與成品"
+    },
+    {
+      "id": "cnc_safety_door",
+      "label": "CNC 安全滑門",
+      "category": "actuator",
+      "worldAnchor": [
+        1.95,
+        1.1,
+        0.2
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Q_DoorOpen",
+        "I_DoorOpenLS",
+        "I_DoorClosedLS"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.3",
+        "DI.5",
+        "DI.6"
+      ],
+      "description": "透明防爆氣動滑門，依命令平順開關"
+    },
+    {
+      "id": "cnc_chuck",
+      "label": "CNC 三爪液壓卡盤",
+      "category": "actuator",
+      "worldAnchor": [
+        2.2,
+        1.0,
+        -0.15
+      ],
+      "highlightRadius": 0.36,
+      "tags": [
+        "Q_ChuckClamp",
+        "I_ChuckClamped"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.4",
+        "DI.7"
+      ],
+      "description": "機內三爪卡盤負責夾緊加工工件"
+    },
+    {
+      "id": "cnc_spindle",
+      "label": "CNC 主軸與冷卻區",
+      "category": "actuator",
+      "worldAnchor": [
+        2.35,
+        1.2,
+        0.0
+      ],
+      "highlightRadius": 0.48,
+      "tags": [
+        "Q_CncCycleStart",
+        "I_SpindleZeroSpeed",
+        "AI_SpindleCurrent"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.5",
+        "DI.8"
+      ],
+      "description": "主軸加工時高速旋轉並伴隨藍色冷卻液噴淋與切削火花效果"
+    },
+    {
+      "id": "outfeed_conveyor",
+      "label": "成品出料輸送帶",
+      "category": "actuator",
+      "worldAnchor": [
+        0.3,
+        0.15,
+        1.8
+      ],
+      "highlightRadius": 0.4,
+      "tags": [
+        "Q_OutfeedConvRun"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.6"
+      ],
+      "description": "前景出料輸送帶將加工完成零件送出"
+    },
+    {
+      "id": "tower_light",
+      "label": "三色警示塔燈",
+      "category": "sensor",
+      "worldAnchor": [
+        0.9,
+        2.0,
+        1.2
+      ],
+      "highlightRadius": 0.24,
+      "tags": [
+        "Q_TowerGreen",
+        "Q_TowerYellow",
+        "Q_TowerRed"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.7",
+        "DQ.8",
+        "DQ.9"
+      ],
+      "description": "顯示待機、運轉與異常狀態"
+    },
+    {
+      "id": "op01_panel",
+      "label": "OP-01 現場操作箱",
+      "category": "sensor",
+      "worldAnchor": [
+        -0.8,
+        1.0,
+        1.55
+      ],
+      "highlightRadius": 0.32,
+      "tags": [
+        "I_StartPB",
+        "I_StopOk",
+        "I_ResetPB",
+        "I_EStopOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.0",
+        "DI.1",
+        "DI.2",
+        "DI.3"
+      ],
+      "description": "提供啟動、停止、復歸與急停操作"
+    }
+  ],
+  "scene_id": "cnc_machine_tending_cell",
+  "rack_config": {
+    "name": "cnc_machine_tending_cell 控制系統建議機架(E15 規劃,待確認)",
+    "cpu": "CPU 1214C DC/DC/DC",
+    "slots": {
+      "2": {
+        "model": "SM 1222 DQ16"
+      },
+      "3": {
+        "model": "SM 1231 AI4",
+        "analog": {
+          "AI.0": {
+            "range": "4-20mA",
+            "note": "主軸電流"
+          },
+          "AI.1": {
+            "range": "4-20mA",
+            "note": "系統氣壓"
+          },
+          "AI.2": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          },
+          "AI.3": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          }
+        }
+      }
+    }
+  },
+  "scale_mode": "cell",
+  "created_by": "openai:gpt-5.4",
+  "recommended_time_scale": 2,
+  "estimated_cycle_s": 11.0
+}

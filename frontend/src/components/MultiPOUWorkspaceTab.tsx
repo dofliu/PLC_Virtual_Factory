@@ -14,9 +14,13 @@ interface POUEntry {
 
 interface MultiPOUWorkspaceTabProps {
   onMergedST: (merged: string) => void;
+  externalWorkspace?: { label: string; pous: POUEntry[]; warnings?: string[] } | null;
 }
 
-export const MultiPOUWorkspaceTab: React.FC<MultiPOUWorkspaceTabProps> = ({ onMergedST }) => {
+export const MultiPOUWorkspaceTab: React.FC<MultiPOUWorkspaceTabProps> = ({
+  onMergedST,
+  externalWorkspace,
+}) => {
   const [examples, setExamples] = useState<WSExample[]>([]);
   const [pous, setPous] = useState<POUEntry[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -32,6 +36,17 @@ export const MultiPOUWorkspaceTab: React.FC<MultiPOUWorkspaceTabProps> = ({ onMe
       .then((d) => Array.isArray(d?.examples) && setExamples(d.examples))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!externalWorkspace || !Array.isArray(externalWorkspace.pous) || externalWorkspace.pous.length === 0) return;
+    setPous(externalWorkspace.pous);
+    setActiveIdx(0);
+    setResults([]);
+    setMerged('');
+    setErr('');
+    const warnNote = externalWorkspace.warnings?.length ? `（提示 ${externalWorkspace.warnings.length} 項）` : '';
+    setMsg(`已自控制規格轉入「${externalWorkspace.label}」（${externalWorkspace.pous.length} 個 POU）${warnNote}`);
+  }, [externalWorkspace]);
 
   const loadEx = async (id: string) => {
     if (!id) return;

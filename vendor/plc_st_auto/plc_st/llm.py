@@ -21,7 +21,9 @@ KEY_ENV = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "claude": "AN
 # U1:Claude 的 max_tokens 為必填,原本寫死 4096,約 200 行以上的程式(例:24 點位聯鎖)會在中途被截斷。
 # 其他 provider 不指定時沿用服務端預設(OpenAI 推理模型的上限含推理 token,硬設 8192 反而可能截斷)。
 # ISS-20261218-03:8192 對多狀態機程式仍會截斷(claude-haiku-5-5 實測),預設調為 16384。
-DEFAULT_MAX_TOKENS = 16384
+# U8(2026-12-27):claude-haiku-5-5 預設會先思考,思考 tokens 也算在 max_tokens 內;16384 時五個實際案例截斷 1 個、有順序控制的 FB 多次截斷。
+# 調為 32000(只是上限,沒用到不計費;claude-*-5-5 的 API 上限是 128000)。
+DEFAULT_MAX_TOKENS = 32000
 TRUNCATION_HINT = ("LLM 回應因達到 max_tokens 上限被截斷,請調高上限(指令列 --max-tokens、"
                    "Web UI 設定頁「最大輸出 tokens」)或精簡規格")
 
@@ -83,6 +85,31 @@ class LLMTruncated(LLMError):
     Gemini finishReason=MAX_TOKENS、Ollama done_reason=length)。程式碼不完整,不送檢查、不進修正輪。"""
 
 
+def clean_key(key, name):
+    """去掉金鑰前後的空白與換行(環境變數來自 CRLF 檔案時常見);中間夾雜控制字元 / 非 ASCII 時報錯,訊息不含金鑰。"""
+    k = str(key or "").strip()
+    if any(not 32 < ord(c) < 127 for c in k):
+        raise STError(f"{name} 的 API Key 含有空白、換行或非英數字元,請重新設定(為安全起見不顯示內容)")
+    return k
+
+
+def clean_base_url(url):
+    """自訂服務網址:只接受 http / https,去掉結尾的 /(否則會組出 //chat/completions)。"""
+    u = str(url or "").strip().rstrip("/")
+    if u and not re.match(r"https?://[^\s/]+", u, re.I):
+        raise STError(f"Base URL 要以 http:// 或 https:// 開頭(例 http://localhost:11434),目前是 {u[:80]!r}")
+    return u or None
+
+
+def _redact(text, headers):
+    """錯誤訊息裡若帶出認證標頭的值,換成 ***。"""
+    for v in headers.values():
+        for part in {str(v), str(v).split(" ", 1)[-1]}:
+            if len(part) >= 8:
+                text = text.replace(part, "***")
+    return text
+
+
 def _http_error_detail(e):
     """從 HTTPError 回應本文取出服務端的錯誤說明(OpenAI / Gemini / Claude 皆為 {"error": {"message": ...}})。"""
     try:
@@ -97,7 +124,17 @@ def _http_error_detail(e):
     return " ".join(msg.split())[:200]
 
 
-def http_post_json(url, headers, payload, timeout=120):
+def llm_timeout():
+    """單次呼叫最多等幾秒(環境變數 PLC_ST_LLM_TIMEOUT,預設 300):較強的推理模型一次回應常超過 2 分鐘,原本固定 120 秒會白白丟掉已計費的回應。"""
+    try:
+        v = float(os.environ.get("PLC_ST_LLM_TIMEOUT") or 300)
+    except ValueError:
+        return 300.0
+    return v if 0 < v < 86400 else 300.0
+
+
+def http_post_json(url, headers, payload, timeout=None):
+    timeout = timeout or llm_timeout()
     req = urllib.request.Request(url, json.dumps(payload).encode("utf-8"),
                                  {"Content-Type": "application/json", **headers})
     try:
@@ -105,9 +142,12 @@ def http_post_json(url, headers, payload, timeout=120):
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = _http_error_detail(e)
-        raise LLMError(f"LLM request failed: HTTP {e.code} {e.reason}" + (f" — {detail}" if detail else ""))
+        raise LLMError(_redact(f"LLM request failed: HTTP {e.code} {e.reason}" + (f" — {detail}" if detail else ""), headers))
     except Exception as e:  # URLError / timeout / JSON
-        raise LLMError(f"LLM request failed: {e}")
+        if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+            raise LLMError(f"LLM request failed: 服務在 {timeout:g} 秒內沒有回應完 — 模型較慢或服務忙碌:稍後再試、換較快的模型,"
+                           "或以環境變數 PLC_ST_LLM_TIMEOUT 設定更長的秒數") from None
+        raise LLMError(_redact(f"LLM request failed: {e}", headers)) from None
 
 
 class Provider:
@@ -121,8 +161,8 @@ class Provider:
             raise STError(f"max_tokens must be a positive integer, got {max_tokens!r}") from None
         if self.max_tokens is not None and self.max_tokens <= 0:
             raise STError(f"max_tokens must be a positive integer, got {max_tokens!r}")
-        self.api_key = api_key or os.environ.get(KEY_ENV.get(self.name, ""), "")
-        self.base_url = base_url
+        self.api_key = clean_key(api_key or os.environ.get(KEY_ENV.get(self.name, ""), ""), self.name)
+        self.base_url = clean_base_url(base_url)
         self.transport = transport or http_post_json
         if self.name in KEY_ENV and not self.api_key and transport is None:
             raise STError(f"missing API key for {self.name} (set {KEY_ENV[self.name]})")
@@ -180,7 +220,8 @@ class Claude(Provider):
         except (KeyError, TypeError, AttributeError):
             raise LLMError(f"unexpected Claude response: {str(d)[:200]}")
         if d.get("stop_reason") == "max_tokens":
-            raise self.truncated("stop_reason=max_tokens")
+            think = ((d.get("usage") or {}).get("output_tokens_details") or {}).get("thinking_tokens")
+            raise self.truncated("stop_reason=max_tokens" + (f", 其中思考 {think} tokens" if think else ""))
         return text
 
 
@@ -242,8 +283,8 @@ class Mock(Provider):
             t = line.strip()
             if re.fullmatch(r"VAR(_INPUT|_OUTPUT|_IN_OUT)?", t):
                 sec = t
-            elif sec and (d := re.match(r"(\w+)\s*:\s*([^;:=]+?)\s*(?::=|;)", t)):
-                out.append((sec, d.group(1), d.group(2).strip().upper()))
+            elif sec and (d := re.match(r"(\w+(?:\s+AT\s+%\w+(?:\.\d+)?)?)\s*:\s*([^;:=]+?)\s*(?::=|;)", t, re.I)):
+                out.append((sec, d.group(1), d.group(2).strip().upper()))      # 有位址的點位名稱帶著「AT %I0.0」,宣告時原樣保留
         return out or None
 
     def complete(self, system, user):
@@ -258,33 +299,41 @@ class Mock(Provider):
             return "```json\n" + (m.group(1) if m else "{}") + "\n```"
         repair = "Your previous answer:" in user
         pou = re.search(r"Output exactly one complete (FUNCTION_BLOCK|FUNCTION|PROGRAM) (\w+)", system)
+        spec = self._spec(user)
         if pou and pou.group(1) != "PROGRAM":  # E8a 多 POU 工作區:單一 FB / FUNCTION
-            return self._pou(pou.group(1), pou.group(2))
+            return self._pou(pou.group(1), pou.group(2), spec, user)
         prog = pou.group(2) if pou else "Main"
         ver = re.search(r"Verified POUs.*?```st\n(.*?)```", user, re.S)
         lib = re.findall(r"^FUNCTION_BLOCK (\w+)", ver.group(1), re.M) if ver else []  # 已驗證 FB → 宣告實例並呼叫
         decls = self._decls(user.split("\n\nYour previous answer:")[0]) or self.DEFAULT_DECL
-        bins = [n for s, n, t in decls if s == "VAR_INPUT" and t == "BOOL"]
-        bouts = [n for s, n, t in decls if s == "VAR_OUTPUT" and t == "BOOL"]
+        bins = [n.split()[0] for s, n, t in decls if t == "BOOL" and (s == "VAR_INPUT" or " %I" in n.upper())]
+        bouts = [n.split()[0] for s, n, t in decls if t == "BOOL" and (s == "VAR_OUTPUT" or " %Q" in n.upper())]
         out_name = bouts[0] if bouts else "motor"
         extra = [] if bouts else [("VAR_OUTPUT", out_name, "BOOL")]
         if repair:
             extra.append(("VAR_OUTPUT", "alarm_lamp", "BOOL"))
         extra += [("VAR", f"{f.lower()}_1", f) for f in lib]
+        starts = [n for n in bins if n not in spec["healthy"]] if spec else []
         # E10(U7):依 system prompt 在檔頭列出現場假設(與下方自保持邏輯一致:停止鈕為常開、TRUE = 按下)
         asm = ([f"{bins[0]} is a normally open (NO) push button: TRUE while pressed.",
                 f"{bins[1]} is a normally open (NO) stop push button: TRUE while pressed; stop has priority over start."]
                if len(bins) >= 2 else [f"{bins[0]} is a normally open (NO) contact: TRUE = ON."] if bins else [])
+        if spec and (starts or spec["healthy"]):       # E16b:接點極性以控制規格為準(檔頭另附規格的極性說明),不可寫出互相矛盾的假設
+            asm = ["input polarity and stop / trip conditions follow the CONTROL SPECIFICATION."]
         asm.append(f"{out_name} drives the contactor / relay coil directly; no feedback contact is wired.")
         lines = ["(* mock provider: offline demo, not a real LLM *)", "(* ASSUMPTIONS:", *[f"   - {a}" for a in asm], "*)",
                  f"PROGRAM {prog}"]
+        if spec:
+            lines += spec["consts"]
         for sec in ("VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR"):
             sel = [(n, t) for s, n, t in decls + extra if s == sec]
             if sel:
                 lines.append(sec)
                 lines += [f"  {n} : {t};" for n, t in sel]
                 lines.append("END_VAR")
-        if len(bins) >= 2:
+        if spec and (starts or spec["healthy"]):       # E16b:有控制規格 → 停止條件依規格的接點極性
+            lines.append(f"{out_name} := {self._run(out_name, starts, spec)};")
+        elif len(bins) >= 2:
             lines.append(f"{out_name} := ({bins[0]} OR {out_name}) AND NOT {bins[1]};")
         elif bins:
             lines.append(f"{out_name} := {bins[0]};")
@@ -294,10 +343,50 @@ class Mock(Provider):
         return "```st\n" + "\n".join(lines) + "\n```"
 
     @staticmethod
-    def _pou(word, name):
-        """E8a:多 POU 工作區的單一 FUNCTION_BLOCK(自保持)/ FUNCTION(布林直通)示範。"""
+    def _spec(user):
+        """prompt 的 CONTROL SPECIFICATION 區段 → 常數宣告與停止輸入的正常值(讓離線示範符合規格);沒有規格 → None。"""
+        m = re.search(r"^CONTROL SPECIFICATION.*?(?=\n\n|\Z)", user, re.S | re.M)
+        if not m:
+            return None
+        t, consts = m.group(0), []
+        for nm, v in re.findall(r"^- (\w+) = (-?[\d.]+|TBD)\b", t, re.M):
+            v = "0" if v == "TBD" else v
+            consts.append(f"  {nm} : {'REAL' if '.' in v else 'INT' if abs(int(v)) < 32768 else 'DINT'} := {v};")
+        consts += [f"  {nm} : TIME := {v};" for nm, v in re.findall(r"^- (\w+) : TIME := (T#\w+)", t, re.M)]
+        consts += [f"  {nm} : TIME := T#0s; (* TBD: not confirmed *)" for nm in re.findall(r"^- (\w+) = TBD", t[t.find("Timeouts"):] if "Timeouts" in t else "", re.M)]
+        seen, keep = set(), []
+        for c in reversed(consts):                    # 逾時的 TBD 也會被設定值規則抓到 → 後面的 TIME 宣告優先
+            nm = c.split(":")[0].strip().lower()
+            if nm not in seen:
+                seen.add(nm)
+                keep.append(c)
+        trips = re.findall(r"^- (\w+): (?:NO|NC) contact.*?stop / trip when \w+ = (TRUE|FALSE)", t, re.M)
+        return {"consts": ["VAR CONSTANT", *reversed(keep), "END_VAR"] if keep else [],
+                "healthy": {n: (f"NOT {n}" if v == "TRUE" else n) for n, v in trips}}
+
+    @staticmethod
+    def _run(out, starts, spec):
+        cond = " AND ".join(spec["healthy"].values())
+        run = f"({starts[0]} OR {out})" if starts else out
+        return f"{run} AND {cond}" if cond else run
+
+    @classmethod
+    def _pou(cls, word, name, spec=None, user=""):
+        """E8a:多 POU 工作區的單一 FUNCTION_BLOCK(自保持)/ FUNCTION(布林直通)示範。
+        E16b:需求附有介面(依單元建立的工作區)→ 照介面宣告,第一個 BOOL 輸出做自保持,其他輸出維持 FALSE / 0。"""
+        rows = {k: re.findall(r"^\s*(\w+) : ([^;]+);", b, re.M) for k, b in
+                re.findall(r"^(VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT)\n(.*?)^END_VAR", user.split("\n\nYour previous answer:")[0], re.S | re.M)}
         if word == "FUNCTION":
             body = [f"FUNCTION {name} : BOOL", "VAR_INPUT", "  a : BOOL;", "END_VAR", f"{name} := a;", "END_FUNCTION"]
+        elif spec and rows.get("VAR_OUTPUT"):
+            body = [f"FUNCTION_BLOCK {name}", *spec["consts"]]
+            for k in ("VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT"):
+                if rows.get(k):
+                    body += [k, *[f"  {n} : {t};" for n, t in rows[k]], "END_VAR"]
+            starts = [n for n, t in rows.get("VAR_INPUT", []) if t.strip().upper() == "BOOL" and n not in spec["healthy"]]
+            outs = [n for n, t in rows["VAR_OUTPUT"] if t.strip().upper() == "BOOL"]
+            body += [f"{outs[0]} := {cls._run(outs[0], starts, spec)};"] if outs else []
+            body += [f"{n} := FALSE;" for n in outs[1:]] + ["END_FUNCTION_BLOCK"]
         else:
             body = [f"FUNCTION_BLOCK {name}", "VAR_INPUT", "  start : BOOL;", "  stop : BOOL;", "END_VAR",
                     "VAR_OUTPUT", "  q : BOOL;", "END_VAR", "q := (start OR q) AND NOT stop;", "END_FUNCTION_BLOCK"]
@@ -372,22 +461,36 @@ _POU_ANY = re.compile(r"\b(TYPE|VAR_GLOBAL|FUNCTION_BLOCK|FUNCTION|PROGRAM)\b", 
 _POU_END = re.compile(r"\bEND_(?:PROGRAM|FUNCTION_BLOCK|FUNCTION|TYPE)\b", re.I)
 
 
+_FENCE = re.compile(r"```([^\n`]*)\n(.*?)```", re.S)
+_ST_TAGS = {"st", "iecst", "pascal", "structured-text", "structuredtext", "structured_text", "iec", "iec-st", "iec61131", "iec61131-3", "scl"}
+_NOT_ST = {"json", "xml", "csv", "python", "yaml", "markdown", "md", "bash", "sh", "mermaid", "diff"}
+
+
+def _drop_tail_comment(code):
+    """註解裡夾帶 ``` 時,取到的區塊可能從註解中間開始(「…說明 *)」接 PROGRAM):去掉第一個 POU 前落單的註解尾巴。"""
+    head = _POU_HEAD.search(code)
+    if head and "*)" in re.sub(r"\(\*.*?\*\)", "", code[:head.start(1)], flags=re.S):
+        return code[head.start(1):]
+    return code
+
+
 def extract_st(text, kind="program"):
     """從 LLM 回覆取出 ST 程式碼(優先 ```st 區塊,否則從第一個 POU 關鍵字到最後一個 END_xxx)。
     E8a:沒有程式碼區塊時也保留 PROGRAM 前後的 FUNCTION_BLOCK / FUNCTION / TYPE;kind 為多 POU 工作區
     要求的 POU 種類(fb / function / program),用於判斷截斷。"""
-    blocks = re.findall(r"```(?:st|iecst|pascal|structured-?text)?[ \t]*\n(.*?)```", text, re.S | re.I)
-    if blocks:
-        word = {"fb": "FUNCTION_BLOCK", "function": "FUNCTION"}.get(kind, "PROGRAM")
-        end = re.compile(rf"\bEND_{word}\b", re.I)
-        if len(blocks) > 1 and not end.search(blocks[0]):
-            # FB 與 PROGRAM 分成多個程式碼區塊回答:合併所有含 POU 的區塊
-            pous = [b for b in blocks if _POU_HEAD.search(b)]
-            if any(end.search(b) for b in pous):
-                return "\n\n".join(b.strip() for b in pous) + "\n"
-        return blocks[0].strip() + "\n"
-    head = _POU_HEAD.search(text) or _POU_ANY.search(text)  # 優先行首的 POU 關鍵字,否則文中任一處(舊行為)
     word = {"fb": "FUNCTION_BLOCK", "function": "FUNCTION"}.get(kind, "PROGRAM")
+    fences = list(_FENCE.finditer(text))  # 先依序配對所有 ``` 區塊再挑:語言標籤不在清單時(```iec、```json),不會把後面的說明文字當成程式
+    if fences:
+        end = re.compile(rf"\bEND_{word}\b", re.I)
+        pous = [m[2] for m in fences if _POU_HEAD.search(m[2]) and m[1].strip().lower() not in _NOT_ST]
+        if any(end.search(b) for b in pous):
+            # 第一個 POU 區塊就完整 → 用它;FB 與 PROGRAM 分成多個區塊回答 → 合併所有含 POU 的區塊
+            return _drop_tail_comment(pous[0] if end.search(pous[0]) else "\n\n".join(b.strip() for b in pous)).strip() + "\n"
+        cut = re.search(rf"```[^\n`]*\n.*?^\s*{word}\s+\w+", text[fences[-1].end():], re.S | re.M | re.I)  # 最後一個區塊寫到一半就中斷
+        st = [m[2] for m in fences if m[1].strip().lower() in _ST_TAGS] or [m[2] for m in fences if not m[1].strip()]
+        if st and not cut:
+            return st[0].strip() + "\n"
+    head = _POU_HEAD.search(text) or _POU_ANY.search(text)  # 優先行首的 POU 關鍵字,否則文中任一處(舊行為)
     if head:
         ends = list(_POU_END.finditer(text, head.start(1)))
         has_main = re.search(rf"\bEND_{word}\b", text[head.start(1):], re.I)
@@ -418,13 +521,63 @@ def build_repair_prompt(user, code, issues, what="PROGRAM"):
             f"Fix all of them and output the complete corrected {what} in one ```st block.")
 
 
+def _errs(issues):
+    return any(i.severity == "error" for i in issues)
+
+
+def to_fix(issues, asked=False):
+    """這一輪要回饋給 LLM 的問題:有 error → error 和標了 feedback 的警告(F2h QA1:永遠是 FALSE 的變數 / 分支)一起;
+    只剩那種警告 → 只回饋一次(asked = 已經回饋過),程式本身已通過檢查與情境,不為警告一直重寫。"""
+    fix = [i for i in issues if i.severity == "error" or getattr(i, "feedback", False)]
+    return fix if _errs(fix) or not asked else []
+
+
+def repair_loop(attempt, user, max_rounds, on_round=None, what="PROGRAM"):
+    """產生 → 檢查 → 回饋修正(generate_checked 與工作區 generate_pou 共用)。attempt(prompt) → (code, issues, …)。
+    回傳 (attempt 的結果, 修正輪數)。為了警告而多修的那一輪若改壞了(到最後仍有 error,或 LLM 沒有給出程式),
+    保留修正前已通過的版本,並附一則警告說明。"""
+    from .checker import Issue
+    res, rounds, kept, why = attempt(user), 0, None, "still fails the check or the scenario"
+    if on_round:
+        on_round(rounds, res[0], res[1])
+    while rounds < max_rounds:
+        fix = to_fix(res[1], kept is not None)
+        if not fix:
+            break
+        if kept is None and not _errs(fix):
+            kept = (rounds, res)
+        try:
+            res = attempt(build_repair_prompt(user, res[0], fix, what))
+        except STError as e:
+            if kept is None:
+                raise
+            why = f"failed ({e})"
+            res = (res[0], [Issue("error", 0, str(e))], *res[2:])
+            rounds += 1
+            break
+        rounds += 1
+        if on_round:
+            on_round(rounds, res[0], res[1])
+    if kept and _errs(res[1]):
+        n, res = kept
+        res = (res[0], res[1] + [Issue("warning", 0, f"repair: the LLM was asked to fix the 'safety:' warnings, but the rewrite {why}; "
+                                                     f"{'the first draft' if n == 0 else f'round {n}'} is kept — fix those warnings by hand")], *res[2:])
+    return res, rounds
+
+
+def unknown_hint(e):
+    """情境用到程式沒有的變數:說明要宣告同名變數(原本只說 unknown variable,LLM 連修 3 輪都改不對)。"""
+    m = re.search(r"unknown variable (\w+)", str(e))
+    return f" — the test scenario sets / reads PROGRAM variables by name; declare `{m[1]}` in the PROGRAM with exactly this name" if m else ""
+
+
 def _scenario_issues(code, scenario, vendor):
     """以情境在虛擬 PLC 執行,不符/執行錯誤轉成 error Issue。"""
     from .scenario import run_scenario
     try:
         fails = run_scenario(code, scenario, profile=vendor)
     except STError as e:
-        return [Issue("error", 0, f"scenario could not run: {e}")]
+        return [Issue("error", 0, f"scenario could not run: {e}{unknown_hint(e)}")]
     return [Issue("error", 0, f"scenario step {f['step']}: {f['var']} expected {f['expected']!r} "
                               f"but program produced {f['actual']!r}") for f in fails]
 
@@ -458,9 +611,12 @@ def generate_checked(provider, requirement, tags_text="", vendor="iec", context=
     scenario 為 JSON 字串/dict(見 scenario.py);靜態檢查通過後才執行情境。
     on_round(round_no, code, issues) 於每一輪(含第 0 輪)評估後呼叫,供評測記錄每輪錯誤。
     E14:spec_text 為控制規格 prompt 區段;extra_check(code) → list[Issue](例:spec.check_program 程式與規格一致),
-    其 error 與 check 的 error 一樣回饋修正。
+    其 error 與 check 的 error 一樣回饋修正;標了 feedback 的警告多修一輪(repair_loop)。沒有規格但有點位表時,檢查是否照點位表宣告(tags.check_tags)。
     回傳 (code, issues, rounds);issues 為最後一輪結果(含 warning)。"""
     system, user = build_prompt(requirement, tags_text, vendor, context, spec_text)
+    if extra_check is None and tags_text.strip():
+        from .tags import check_tags
+        extra_check = lambda code: check_tags(tags_text, code)  # noqa: E731
 
     def evaluate(code):
         issues = check(code, vendor) + _missing_program(code)
@@ -470,16 +626,9 @@ def generate_checked(provider, requirement, tags_text="", vendor="iec", context=
             issues = issues + _scenario_issues(code, scenario, vendor)
         return issues
 
-    code = extract_st(provider.complete(system, user))
-    issues = evaluate(code)
-    rounds = 0
-    if on_round:
-        on_round(rounds, code, issues)
-    while rounds < max_rounds and any(i.severity == "error" for i in issues):
-        rounds += 1
-        errors = [i for i in issues if i.severity == "error"]
-        code = extract_st(provider.complete(system, build_repair_prompt(user, code, errors)))
-        issues = evaluate(code)
-        if on_round:
-            on_round(rounds, code, issues)
+    def attempt(prompt):
+        code = extract_st(provider.complete(system, prompt))
+        return code, evaluate(code)
+
+    (code, issues), rounds = repair_loop(attempt, user, max_rounds, on_round)
     return code, issues, rounds

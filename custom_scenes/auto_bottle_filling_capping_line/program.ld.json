@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "program_name": "BottleFillCapLD",
+  "profile": "siemens-s7-1200",
+  "rungs": [
+    {
+      "id": 1,
+      "comment": "啟動自保持與安全聯鎖 (E-Stop/Stop NC 正常為 TRUE)",
+      "kind": "coil",
+      "coil_type": "OUT",
+      "target": "Q_AutoLatch",
+      "contacts": [
+        {
+          "tag": "I_StartPB",
+          "negated": false
+        },
+        {
+          "tag": "I_StopOk",
+          "negated": false
+        },
+        {
+          "tag": "I_EStopOk",
+          "negated": false
+        },
+        {
+          "tag": "I_TankLevelLow",
+          "negated": true
+        },
+        {
+          "tag": "I_FaultTest",
+          "negated": true
+        }
+      ],
+      "or_branches": [
+        [
+          {
+            "tag": "Q_AutoLatch",
+            "negated": false
+          },
+          {
+            "tag": "I_StopOk",
+            "negated": false
+          },
+          {
+            "tag": "I_EStopOk",
+            "negated": false
+          },
+          {
+            "tag": "I_TankLevelLow",
+            "negated": true
+          },
+          {
+            "tag": "I_FaultTest",
+            "negated": true
+          }
+        ]
+      ]
+    },
+    {
+      "id": 2,
+      "comment": "瓶身抵達灌裝位 → 啟動 1.8s 定量注液計時 TON",
+      "kind": "fb",
+      "fb_type": "TON",
+      "target": "tonFill",
+      "preset": "T#1800ms",
+      "contacts": [
+        {
+          "tag": "Q_AutoLatch",
+          "negated": false
+        },
+        {
+          "tag": "I_BottleAtFill",
+          "negated": false
+        }
+      ],
+      "or_branches": []
+    },
+    {
+      "id": 3,
+      "comment": "定量灌裝電磁閥 (計時未完成持續開閥注液)",
+      "kind": "coil",
+      "coil_type": "OUT",
+      "target": "Q_FillValve",
+      "contacts": [
+        {
+          "tag": "Q_AutoLatch",
+          "negated": false
+        },
+        {
+          "tag": "I_BottleAtFill",
+          "negated": false
+        },
+        {
+          "tag": "tonFill.Q",
+          "negated": true
+        }
+      ],
+      "or_branches": []
+    },
+    {
+      "id": 4,
+      "comment": "旋蓋下壓到位 → 啟動 1.2s 高速旋轉鎖蓋計時 TON",
+      "kind": "fb",
+      "fb_type": "TON",
+      "target": "tonCapSpin",
+      "preset": "T#1200ms",
+      "contacts": [
+        {
+          "tag": "Q_AutoLatch",
+          "negated": false
+        },
+        {
+          "tag": "I_BottleAtCap",
+          "negated": false
+        },
+        {
+          "tag": "I_CapDownLS",
+          "negated": false
+        }
+      ],
+      "or_branches": []
+    },
+    {
+      "id": 5,
+      "comment": "輸送帶驅動 (空位進瓶 OR 灌裝完成放行 OR 旋蓋完成出料)",
+      "kind": "coil",
+      "coil_type": "OUT",
+      "target": "Q_ConveyorMotor",
+      "contacts": [
+        {
+          "tag": "Q_AutoLatch",
+          "negated": false
+        },
+        {
+          "tag": "I_BottleAtFill",
+          "negated": true
+        },
+        {
+          "tag": "I_BottleAtCap",
+          "negated": true
+        }
+      ],
+      "or_branches": [
+        [
+          {
+            "tag": "Q_AutoLatch",
+            "negated": false
+          },
+          {
+            "tag": "tonFill.Q",
+            "negated": false
+          }
+        ],
+        [
+          {
+            "tag": "Q_AutoLatch",
+            "negated": false
+          },
+          {
+            "tag": "tonCapSpin.Q",
+            "negated": false
+          }
+        ]
+      ]
+    },
+    {
+      "id": 6,
+      "comment": "出口光電成品良品計數 CTU (PV=12 瓶/箱)",
+      "kind": "fb",
+      "fb_type": "CTU",
+      "target": "ctuGoodBottles",
+      "preset": "12",
+      "reset_tag": "I_ResetPB",
+      "contacts": [
+        {
+          "tag": "Q_AutoLatch",
+          "negated": false
+        },
+        {
+          "tag": "I_ExitSensor",
+          "negated": false
+        }
+      ],
+      "or_branches": []
+    },
+    {
+      "id": 7,
+      "comment": "故障警報紅燈 (急停 OR 低液位 OR 缺蓋/溢液故障)",
+      "kind": "coil",
+      "coil_type": "OUT",
+      "target": "Q_RedAlarm",
+      "contacts": [
+        {
+          "tag": "I_EStopOk",
+          "negated": true
+        }
+      ],
+      "or_branches": [
+        [
+          {
+            "tag": "I_TankLevelLow",
+            "negated": false
+          }
+        ],
+        [
+          {
+            "tag": "I_FaultTest",
+            "negated": false
+          }
+        ]
+      ]
+    }
+  ],
+  "compiled_ok": true
+}
