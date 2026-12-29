@@ -188,9 +188,19 @@ def evaluate_analog_telemetry(
             continue
         meta = parsed.analog_by_addr.get(addr, {})
         state_code = str(info.get("state") or "rated")
+        scale_bounds = getattr(ch, "scale", None)
+        eng_min_v = float(scale_bounds[0]) if isinstance(scale_bounds, (list, tuple)) and len(scale_bounds) == 2 else None
+        eng_max_v = float(scale_bounds[1]) if isinstance(scale_bounds, (list, tuple)) and len(scale_bounds) == 2 else None
+        eng_val = info.get("eng")
+        pct_val: float | None = None
+        if eng_min_v is not None and eng_max_v is not None and eng_max_v > eng_min_v and isinstance(eng_val, (int, float)):
+            pct_val = round(max(0.0, min(100.0, (float(eng_val) - eng_min_v) / (eng_max_v - eng_min_v) * 100.0)), 1)
+        elif not is_real_eng and not (state_code in analog_mod.FAULT):
+            pct_val = round(max(0.0, min(100.0, raw_int / 27648.0 * 100.0)), 1)
         out[entry.plc_tag] = {
             "plc_tag": entry.plc_tag,
             "address": addr,
+            "data_type": (entry.data_type or "INT").upper(),
             "channel_id": meta.get("channel_id", ""),
             "module": meta.get("module", ""),
             "kind": meta.get("kind", ""),
@@ -202,8 +212,11 @@ def evaluate_analog_telemetry(
             "is_fault": state_code in analog_mod.FAULT,
             "signal": info.get("signal"),
             "signal_unit": ch.rng.get("unit", ""),
-            "eng": info.get("eng"),
+            "eng": eng_val,
             "eng_unit": ch.unit or "",
+            "eng_min": eng_min_v,
+            "eng_max": eng_max_v,
+            "pct": pct_val,
             "text": info.get("text", ""),
         }
     return out

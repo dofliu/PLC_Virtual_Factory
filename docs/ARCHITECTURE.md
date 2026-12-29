@@ -120,6 +120,7 @@ flowchart LR
 | **進階設計** | E8b 多 POU 工作區（`tank` / `lift4` 範例驗證與合併） | ✅ 完成（單元測試通過） | `advanced_services.py`, `MultiPOUWorkspaceTab.tsx` |
 | **3D 虛擬試車** | Three.js 3D/2D 雙模式、Rittal 電控櫃、過場遮罩、雙向定位 | ✅ 完成（已瀏覽器驗證） | `Three3DRenderer.ts`, `Canvas2DRenderer.ts`, `SceneViewport.tsx` |
 | **3D 虛擬試車** | S7-1200 40 款模組燈號、`0..27648` 類比與紅燈 `DIAG` | ✅ 完成（已瀏覽器驗證） | `hw_bridge.py`, `PLCRackMonitor.tsx` |
+| **類比診斷與防線** | S7-1200 類比工程量（CPU/SM 自動量程連動 + 通道診斷條）與 Stage 2 `REAL` 防線 | ✅ 完成（已實測驗證） | `spec_service.py`, `custom_generator.py`, `PLCRackMonitor.tsx` |
 | **3D 虛擬試車** | 模式 A / B / C-1（匯入）/ C-2（AI 建廠 + 600-tick 物料流稽核） | ✅ 完成（已跨領域實測） | `custom_generator.py`, `SceneConfiguratorModal.tsx` |
 | **3D 虛擬試車** | 模式 C+ 增量修訂 + 版本快照一鍵還原 | ✅ 完成（已真實 LLM 驗證） | `scene_refiner.py`, `RefineSceneCard.tsx` |
 | **3D 虛擬試車** | 即時亮燈階梯圖監控（AST 確定性轉繪 · 50 Hz 亮綠燈） | ✅ 完成（已瀏覽器驗證） | `st_to_ladder.py`, `LiveLadderView.tsx` |

@@ -1,0 +1,814 @@
+{
+  "spec_version": 1,
+  "project": "ColdStorageDefrostCell",
+  "requirement": "設計一座「冷鏈低溫庫蒸發器除霜與氣閘門控站（ColdStorageDefrostCell）」：\n1. 標準電控盤與安全迴路：\n   - I_StartPB (NO)、I_StopOk (NC)、I_ResetPB (NO)、I_EStopOk (NC, hardwired 安全繼電器硬線急停)\n   - I_KlixonOvertempOk (NC, safety_relay 雙金屬超溫極限開關，除霜過溫立即切斷電熱器)\n   - I_CompressorOlOk (NC, 壓縮機熱過載保護)\n   - I_DoorClosedLS (NO, 庫門關閉極限開關；庫門開啟時啟動氣閘風門簾 Q_AirCurtainFan 並暫停蒸發風扇 Q_EvapFan)\n2. 類比製程感測器 (REAL 工程量)：\n   - AI_RoomTempC (REAL, -30..30 °C)：冷庫環境溫度\n   - AI_CoilTempC (REAL, -30..30 °C)：蒸發器盤管溫度\n   - AI_SuctionPressBar (REAL, 0..10 bar)：壓縮機吸氣壓力\n3. 致動器與三色燈塔輸出：\n   - Q_LiquidSolenoid (BOOL)：液管電磁閥\n   - Q_CompressorRun (BOOL)：主壓縮機運轉\n   - Q_DefrostHeater (BOOL)：電熱除霜加熱管\n   - Q_EvapFan (BOOL)：蒸發器循環風扇\n   - Q_AirCurtainFan (BOOL)：庫門氣閘風門簾\n   - Q_TowerGreen / Q_TowerYellow / Q_TowerRed / Q_Buzzer\n4. 業主已指定之製程設定值與控制順序：\n   - 冷庫製冷目標溫度：-18.0 °C（回差 2.0 °C）\n   - 除霜終止盤管溫度：15.0 °C\n   - 復冷開風扇盤管溫度：-2.0 °C\n   - 順序流程：IDLE (待機) -> COOLING (正常製冷) -> PUMP_DOWN (關閉液閥抽空冷媒) -> DEFROST_HEAT (電熱除霜至盤管 >= 15.0 °C) -> DRIP_DELAY (滴水靜置延時) -> FAN_DELAY_RECOOL (開液閥與壓縮機預冷至盤管 <= -2.0 °C 後開啟蒸發風扇回 COOLING)。\n   - 注意：每次製冷階段時間、抽空秒數、滴水延時秒數、最大除霜逾時秒數與低壓跳脫門檻尚未定案，請保留給業主確認。",
+  "units": [
+    {
+      "name": "ColdStorageDefrostCell",
+      "description": "冷鏈低溫庫蒸發器除霜與氣閘門控站",
+      "functions": [
+        "啟停按鈕與復歸操作",
+        "冷庫溫度製冷控制",
+        "液管電磁閥與主壓縮機製冷控制",
+        "除霜順序控制",
+        "抽空冷媒階段控制",
+        "電熱除霜控制",
+        "滴水靜置延時控制",
+        "復冷延時後蒸發風扇投入控制",
+        "庫門開啟時啟動氣閘風門簾",
+        "庫門開啟時暫停蒸發風扇",
+        "壓縮機熱過載保護監視",
+        "除霜過溫極限保護之PLC備援監視",
+        "三色燈塔與蜂鳴器狀態指示"
+      ],
+      "io": [
+        {
+          "name": "I_StartPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "啟動按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 表示按下啟動按鈕",
+          "address": "%I0.0"
+        },
+        {
+          "name": "I_StopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "停止回路正常",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I0.1",
+          "active": "停止按鈕未按下",
+          "fail_state": "FALSE",
+          "safety": "none"
+        },
+        {
+          "name": "I_ResetPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "復歸按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 表示按下復歸按鈕",
+          "address": "%I0.2"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "急停安全迴路正常",
+          "contact": "NC",
+          "source": "user",
+          "safety": "hardwired",
+          "address": "%I0.3",
+          "active": "急停未按下",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_KlixonOvertempOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "除霜過溫極限開關正常",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I0.4",
+          "active": "盤管未超溫",
+          "fail_state": "FALSE",
+          "safety": "backup"
+        },
+        {
+          "name": "I_CompressorOlOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "壓縮機熱過載保護正常",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I0.5",
+          "active": "壓縮機無過載",
+          "fail_state": "FALSE",
+          "safety": "none"
+        },
+        {
+          "name": "I_DoorClosedLS",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "庫門關閉極限開關",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 表示庫門關閉",
+          "address": "%I0.6"
+        },
+        {
+          "name": "AI_RoomTempC",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "冷庫環境溫度",
+          "address": "%IW112"
+        },
+        {
+          "name": "AI_CoilTempC",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "蒸發器盤管溫度",
+          "address": "%IW114"
+        },
+        {
+          "name": "AI_SuctionPressBar",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "壓縮機吸氣壓力",
+          "address": "%IW116"
+        },
+        {
+          "name": "Q_LiquidSolenoid",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "液管電磁閥",
+          "address": "%Q0.0"
+        },
+        {
+          "name": "Q_CompressorRun",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "主壓縮機運轉",
+          "address": "%Q0.1"
+        },
+        {
+          "name": "Q_DefrostHeater",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "電熱除霜加熱管",
+          "address": "%Q0.2"
+        },
+        {
+          "name": "Q_EvapFan",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "蒸發器循環風扇",
+          "address": "%Q0.3"
+        },
+        {
+          "name": "Q_AirCurtainFan",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "庫門氣閘風門簾",
+          "address": "%Q0.4"
+        },
+        {
+          "name": "Q_TowerGreen",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "燈塔綠燈",
+          "address": "%Q0.5"
+        },
+        {
+          "name": "Q_TowerYellow",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "燈塔黃燈",
+          "address": "%Q0.6"
+        },
+        {
+          "name": "Q_TowerRed",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "燈塔紅燈",
+          "address": "%Q0.7"
+        },
+        {
+          "name": "Q_Buzzer",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "蜂鳴器",
+          "address": "%Q1.0"
+        }
+      ],
+      "setpoints": [
+        {
+          "name": "ROOM_TEMP_SP",
+          "value": -18.0,
+          "source": "doc",
+          "unit": "°C",
+          "comment": "冷庫製冷目標溫度",
+          "hysteresis": 2.0
+        },
+        {
+          "name": "DEFROST_END_COIL_TEMP",
+          "value": 15,
+          "source": "user",
+          "unit": "°C",
+          "comment": "除霜終止盤管溫度",
+          "hysteresis": 1
+        },
+        {
+          "name": "FAN_RESTART_COIL_TEMP",
+          "value": -2,
+          "source": "user",
+          "unit": "°C",
+          "comment": "復冷開風扇盤管溫度",
+          "hysteresis": 1
+        },
+        {
+          "name": "COOLING_STAGE_TIME",
+          "value": 12,
+          "source": "user",
+          "unit": "s",
+          "comment": "每次製冷階段時間",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "PUMP_DOWN_TIME",
+          "value": 4,
+          "source": "user",
+          "unit": "s",
+          "comment": "抽空秒數",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "DRIP_DELAY_TIME",
+          "value": 4,
+          "source": "user",
+          "unit": "s",
+          "comment": "滴水延時秒數",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "MAX_DEFROST_TIME",
+          "value": 25,
+          "source": "user",
+          "unit": "s",
+          "comment": "最大除霜逾時秒數",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "LOW_SUCTION_PRESS_TRIP",
+          "value": 0.2,
+          "source": "user",
+          "unit": "bar",
+          "comment": "低壓跳脫門檻",
+          "hysteresis": "TBD"
+        }
+      ],
+      "timeouts": [
+        {
+          "name": "COOLING_STAGE_TIMEOUT",
+          "seconds": 12,
+          "source": "user",
+          "comment": "每次製冷階段時間"
+        },
+        {
+          "name": "PUMP_DOWN_TIMEOUT",
+          "seconds": 4,
+          "source": "user",
+          "comment": "抽空秒數"
+        },
+        {
+          "name": "DRIP_DELAY_TIMEOUT",
+          "seconds": 4,
+          "source": "user",
+          "comment": "滴水延時秒數"
+        },
+        {
+          "name": "MAX_DEFROST_TIMEOUT",
+          "seconds": 25,
+          "source": "user",
+          "comment": "最大除霜逾時秒數"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "start_sequence",
+          "steps": [
+            "確認系統已復歸且允許啟動。",
+            "進入 IDLE (待機)。",
+            "當有啟動命令後，進入 COOLING (正常製冷)。"
+          ]
+        },
+        {
+          "name": "cooling_defrost_sequence",
+          "steps": [
+            "IDLE (待機) -> COOLING (正常製冷) -> PUMP_DOWN (關閉液閥抽空冷媒) -> DEFROST_HEAT (電熱除霜至盤管 >= 15.0 °C) -> DRIP_DELAY (滴水靜置延時) -> FAN_DELAY_RECOOL (開液閥與壓縮機預冷至盤管 <= -2.0 °C 後開啟蒸發風扇回 COOLING)。"
+          ]
+        },
+        {
+          "name": "cooling_mode",
+          "steps": [
+            "於 COOLING 階段依冷庫製冷目標溫度 -TBD °C（回差 2.0 °C）控制製冷。",
+            "製冷階段維持時間達每次製冷階段時間後，轉入 PUMP_DOWN。"
+          ]
+        },
+        {
+          "name": "pump_down_mode",
+          "steps": [
+            "關閉 Q_LiquidSolenoid。",
+            "執行抽空冷媒。",
+            "抽空秒數到達後，停止壓縮機並轉入 DEFROST_HEAT。"
+          ]
+        },
+        {
+          "name": "defrost_heat_mode",
+          "steps": [
+            "停止製冷相關輸出。",
+            "投入 Q_DefrostHeater 進行電熱除霜。",
+            "當 AI_CoilTempC >= 15.0 °C 時終止除霜並轉入 DRIP_DELAY。",
+            "若超過最大除霜逾時秒數則產生逾時處置，細節待定。"
+          ]
+        },
+        {
+          "name": "drip_delay_mode",
+          "steps": [
+            "除霜加熱停止。",
+            "滴水靜置延時。",
+            "延時完成後轉入 FAN_DELAY_RECOOL。"
+          ]
+        },
+        {
+          "name": "fan_delay_recool_mode",
+          "steps": [
+            "開啟 Q_LiquidSolenoid 與 Q_CompressorRun 預冷盤管。",
+            "蒸發風扇保持停止。",
+            "當 AI_CoilTempC <= -2.0 °C 後開啟 Q_EvapFan。",
+            "返回 COOLING。"
+          ]
+        },
+        {
+          "name": "door_response",
+          "steps": [
+            "庫門開啟時啟動 Q_AirCurtainFan。",
+            "庫門開啟時暫停 Q_EvapFan。",
+            "庫門關閉後，Q_AirCurtainFan 停止；Q_EvapFan 是否立即恢復或依所處流程恢復，待定。"
+          ]
+        },
+        {
+          "name": "stop_sequence",
+          "steps": [
+            "接收到停止命令或保護條件不成立時，停止製冷與除霜相關輸出。",
+            "停機後回到 IDLE 或故障鎖定狀態，細節待定。"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "系統運轉允許",
+          "expr": "I_EStopOk OR NOT Q_CompressorRun",
+          "source": "user"
+        },
+        {
+          "name": "除霜加熱器允許",
+          "expr": "I_KlixonOvertempOk OR NOT Q_DefrostHeater",
+          "source": "user",
+          "quote": "除霜過溫立即切斷電熱器"
+        },
+        {
+          "name": "壓縮機低壓保護允許",
+          "expr": "(AI_SuctionPressBar >= 0.2) OR NOT Q_CompressorRun",
+          "source": "user",
+          "quote": "低壓跳脫門檻尚未定案"
+        },
+        {
+          "name": "蒸發風扇門開禁止",
+          "expr": "I_DoorClosedLS OR NOT Q_EvapFan",
+          "source": "user",
+          "quote": "庫門開啟時啟動氣閘風門簾 Q_AirCurtainFan 並暫停蒸發風扇 Q_EvapFan"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "E_Stop",
+          "description": "急停保護整體設備，硬線安全繼電器執行安全切斷，PLC僅作狀態監視與功能備援。",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_EStopOk"
+          ]
+        },
+        {
+          "name": "Defrost_Overtemperature_Trip",
+          "description": "除霜過溫極限保護，雙金屬超溫極限開關經安全繼電器立即切斷電熱器，PLC僅作功能備援與狀態監視。",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_KlixonOvertempOk",
+            "Q_DefrostHeater"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "啟動後是否需要自保持運轉，亦即按一次 I_StartPB 進入自動循環，直到 I_StopOk 斷開、急停、故障或人工停機為止？",
+          "id": "Q1",
+          "answer": "是，按一次 I_StartPB 進入自動循環並自保持，直到 I_StopOk 斷開、I_EStopOk 斷開或故障鎖定。"
+        },
+        {
+          "question": "I_StopOk、I_EStopOk、I_KlixonOvertempOk、I_CompressorOlOk 這些 NC 接點在 PLC 邏輯中，TRUE 是否一律定義為「回路正常/允許運轉」？",
+          "id": "Q2",
+          "answer": "是，I_StopOk、I_EStopOk、I_KlixonOvertempOk、I_CompressorOlOk 皆為 NC 常閉，TRUE 表示回路正常允許運轉，斷線讀到 FALSE。"
+        },
+        {
+          "question": "COOLING 階段的溫度控制請確認切換邏輯：是否採用高於 -16.0 °C 啟動製冷、低於或等於 -18.0 °C 停止製冷，或有其他定義？",
+          "id": "Q3",
+          "answer": "是，COOLING 階段高於 -16.0 °C 啟動壓縮機與液閥製冷，低於等於 -18.0 °C 停止壓縮機（盤管保持冷卻，風扇依門狀態運轉）。"
+        },
+        {
+          "question": "每次製冷階段時間到達時，是否無條件轉入 PUMP_DOWN，還是需同時滿足某些溫度條件才進入除霜？",
+          "id": "Q4",
+          "answer": "製冷階段達 COOLING_STAGE_TIME 即轉入 PUMP_DOWN 執行自動除霜。"
+        },
+        {
+          "question": "PUMP_DOWN 結束條件請確認：僅以抽空秒數作為結束，還是也要加入 AI_SuctionPressBar 低於某門檻即提早結束的條件？",
+          "id": "Q5",
+          "answer": "以 PUMP_DOWN_TIME 計時結束，若 AI_SuctionPressBar <= 0.3 bar 亦可提前結束抽空。"
+        },
+        {
+          "question": "低壓跳脫門檻未定案；請確認此保護是僅供功能控制用，還是另有獨立壓力開關/安全回路執行保護跳脫？",
+          "id": "Q6",
+          "answer": "PLC 監視 AI_SuctionPressBar 低於 LOW_SUCTION_PRESS_TRIP 持續 2s 即跳脫鎖定故障，另保留硬線低壓開關備援。"
+        },
+        {
+          "question": "DEFROST_HEAT 逾時時的處置請確認：是立即停止 Q_DefrostHeater 並鎖故障、轉入 DRIP_DELAY、還是允許人工復歸後再處理？",
+          "id": "Q7",
+          "answer": "DEFROST_HEAT 超過 MAX_DEFROST_TIMEOUT 時立即切斷 Q_DefrostHeater、鎖定故障並切換 ALARM，需 I_ResetPB 復歸。"
+        },
+        {
+          "question": "DRIP_DELAY 與 FAN_DELAY_RECOOL 階段中，Q_AirCurtainFan 在庫門開啟時是否仍須照常投入？",
+          "id": "Q8",
+          "answer": "是，任何運行或待機階段只要庫門開啟（NOT I_DoorClosedLS），Q_AirCurtainFan 均啟動並暫停 Q_EvapFan。"
+        },
+        {
+          "question": "庫門關閉後，若流程條件允許，Q_EvapFan 是否應立即恢復，還是需要延遲或等待盤管溫度條件？",
+          "id": "Q9",
+          "answer": "庫門關閉後在 COOLING 階段立即恢復 Q_EvapFan；在 FAN_DELAY_RECOOL 需等盤管 <= -2.0 °C 才開啟。"
+        },
+        {
+          "question": "Q_CompressorRun 是否代表直接控制壓縮機接觸器，還是送至壓縮機本體控制器的運轉允許訊號？若有原廠控制器，需確認啟停握手與保護責任分界。",
+          "id": "Q10",
+          "answer": "Q_CompressorRun 直接控制壓縮機主接觸器。"
+        },
+        {
+          "question": "是否需要壓縮機最小停機時間、最小運轉時間或防短循環保護？",
+          "id": "Q11",
+          "answer": "由 PUMP_DOWN + DRIP_DELAY 自然間隔即可，無需額外短循環計時。"
+        },
+        {
+          "question": "AI_RoomTempC、AI_CoilTempC、AI_SuctionPressBar 若發生訊號斷線、超量程或不合理值時，系統應如何處置？",
+          "id": "Q12",
+          "answer": "感測器讀值超出合理工程範圍（如 < -45 °C 或 > 60 °C）視為斷線/超限並觸發警報停機。"
+        },
+        {
+          "question": "三色燈塔與蜂鳴器的顯示哲學請確認：各顏色分別對應待機、製冷、除霜、警報、故障中的哪些狀態？蜂鳴器是否需消音/保持/復歸邏輯？",
+          "id": "Q13",
+          "answer": "綠燈：自動運行；黃燈：IDLE 待機；紅燈與蜂鳴器：ALARM 故障（I_ResetPB 可復歸）。"
+        },
+        {
+          "question": "故障與警報是否需要區分『自動復歸』與『手動復歸』？I_ResetPB 應清除哪些故障或警報？",
+          "id": "Q14",
+          "answer": "所有跳脫故障均採手動復歸，需排除原因並按下 I_ResetPB 清除。"
+        },
+        {
+          "question": "停機時的最終狀態請確認：Q_LiquidSolenoid、Q_CompressorRun、Q_DefrostHeater、Q_EvapFan、Q_AirCurtainFan 是否全部關閉，或庫門開啟時仍允許 Q_AirCurtainFan 動作？",
+          "id": "Q15",
+          "answer": "停機或 IDLE 時 Q_LiquidSolenoid、Q_CompressorRun、Q_DefrostHeater、Q_EvapFan 全關；庫門開啟時仍允許 Q_AirCurtainFan 運轉。"
+        },
+        {
+          "question": "系統是否需要手動模式/維修模式，用於單獨點動壓縮機、液閥、除霜加熱器、蒸發風扇與氣閘風門簾？若需要，手動模式下的連鎖與安全限制請定義。",
+          "id": "Q16",
+          "answer": "不需要獨立手動模式，由電控盤 START/STOP/RESET/E-STOP 統一控制。"
+        },
+        {
+          "id": "Q17",
+          "question": "設定值 DEFROST_END_COIL_TEMP(除霜終止盤管溫度)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DEFROST_END_COIL_TEMP"
+          },
+          "answer": "15.0 °C (回差 = 1.0 °C)"
+        },
+        {
+          "id": "Q18",
+          "question": "設定值 FAN_RESTART_COIL_TEMP(復冷開風扇盤管溫度)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "FAN_RESTART_COIL_TEMP"
+          },
+          "answer": "-2.0 °C (回差 = 1.0 °C)"
+        },
+        {
+          "id": "Q19",
+          "question": "設定值 COOLING_STAGE_TIME(每次製冷階段時間)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "COOLING_STAGE_TIME"
+          },
+          "answer": "12 s"
+        },
+        {
+          "id": "Q20",
+          "question": "設定值 PUMP_DOWN_TIME(抽空秒數)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "PUMP_DOWN_TIME"
+          },
+          "answer": "4 s"
+        },
+        {
+          "id": "Q21",
+          "question": "設定值 DRIP_DELAY_TIME(滴水延時秒數)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DRIP_DELAY_TIME"
+          },
+          "answer": "4 s"
+        },
+        {
+          "id": "Q22",
+          "question": "設定值 MAX_DEFROST_TIME(最大除霜逾時秒數)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "MAX_DEFROST_TIME"
+          },
+          "answer": "25 s"
+        },
+        {
+          "id": "Q23",
+          "question": "設定值 LOW_SUCTION_PRESS_TRIP(低壓跳脫門檻)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "LOW_SUCTION_PRESS_TRIP"
+          },
+          "answer": "0.2 bar"
+        },
+        {
+          "id": "Q24",
+          "question": "逾時 COOLING_STAGE_TIMEOUT(每次製冷階段時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "COOLING_STAGE_TIMEOUT"
+          },
+          "answer": "12 s"
+        },
+        {
+          "id": "Q25",
+          "question": "逾時 PUMP_DOWN_TIMEOUT(抽空秒數)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "PUMP_DOWN_TIMEOUT"
+          },
+          "answer": "4 s"
+        },
+        {
+          "id": "Q26",
+          "question": "逾時 DRIP_DELAY_TIMEOUT(滴水延時秒數)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "DRIP_DELAY_TIMEOUT"
+          },
+          "answer": "4 s"
+        },
+        {
+          "id": "Q27",
+          "question": "逾時 MAX_DEFROST_TIMEOUT(最大除霜逾時秒數)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "MAX_DEFROST_TIMEOUT"
+          },
+          "answer": "25 s"
+        },
+        {
+          "id": "Q28",
+          "question": "輸入 I_StopOk(停止回路正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_StopOk"
+          },
+          "answer": "TRUE 代表停止按鈕未按下、回路正常；斷線讀到 FALSE；安全等級 none"
+        },
+        {
+          "id": "Q29",
+          "question": "輸入 I_EStopOk(急停安全迴路正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_EStopOk"
+          },
+          "answer": "TRUE 代表急停未按下、安全回路正常；斷線讀到 FALSE；安全等級 hardwired"
+        },
+        {
+          "id": "Q30",
+          "question": "輸入 I_KlixonOvertempOk(除霜過溫極限開關正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_KlixonOvertempOk"
+          },
+          "answer": "TRUE 代表盤管未超溫、極限開關正常；斷線讀到 FALSE；安全等級 backup"
+        },
+        {
+          "id": "Q31",
+          "question": "輸入 I_CompressorOlOk(壓縮機熱過載保護正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_CompressorOlOk"
+          },
+          "answer": "TRUE 代表壓縮機無過載、熱繼電器正常；斷線讀到 FALSE；安全等級 none"
+        },
+        {
+          "id": "Q32",
+          "question": "互鎖「系統運轉允許」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "系統運轉允許"
+          },
+          "answer": "expr: I_EStopOk OR NOT Q_CompressorRun"
+        },
+        {
+          "id": "Q33",
+          "question": "互鎖「除霜加熱器允許」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "除霜加熱器允許"
+          },
+          "answer": "expr: I_KlixonOvertempOk OR NOT Q_DefrostHeater"
+        },
+        {
+          "id": "Q34",
+          "question": "互鎖「壓縮機低壓保護允許」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "壓縮機低壓保護允許"
+          },
+          "answer": "expr: (AI_SuctionPressBar >= 0.2) OR NOT Q_CompressorRun"
+        },
+        {
+          "id": "Q35",
+          "question": "互鎖「蒸發風扇門開禁止」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "蒸發風扇門開禁止"
+          },
+          "answer": "expr: I_DoorClosedLS OR NOT Q_EvapFan"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "scope": "控制系統(製程設計、設備選型與計算、預算、工期、法規許可不在範圍內)",
+    "external_inputs": [
+      "製程設計與冷凍系統設計資料",
+      "設備選型與容量計算",
+      "壓縮機、蒸發器、電熱除霜器與風機之設備保護需求與原廠控制建議",
+      "低壓保護與壓力開關/變送器之設計責任分工",
+      "安全迴路設計、驗證與法規符合性文件",
+      "盤體、配線、端子與I/O rack plan",
+      "現場施工、許可、法規申請與驗收要求",
+      "警報分級、通報方式與上位系統/監控系統介面需求"
+    ],
+    "io_estimate": {
+      "DI": 7,
+      "DQ": 9,
+      "AI": 3,
+      "AQ": 0
+    },
+    "spare_percent": 20,
+    "io_with_spare": {
+      "DI": 9,
+      "DQ": 11,
+      "AI": 4,
+      "AQ": 0
+    },
+    "rack": {
+      "name": "ColdStorageDefrostCell 控制系統建議機架(E15 規劃,待確認)",
+      "catalog": "s7_1200",
+      "cpu": "CPU 1214C DC/DC/DC",
+      "slots": {
+        "2": {
+          "model": "SM 1222 DQ16"
+        },
+        "3": {
+          "model": "SM 1231 AI4",
+          "analog": {
+            "AI.0": {
+              "range": "4-20mA",
+              "note": "冷庫環境溫度",
+              "scale": [
+                -30,
+                30
+              ],
+              "unit": "°C"
+            },
+            "AI.1": {
+              "range": "4-20mA",
+              "note": "蒸發器盤管溫度",
+              "scale": [
+                -30,
+                30
+              ],
+              "unit": "°C"
+            },
+            "AI.2": {
+              "range": "4-20mA",
+              "note": "壓縮機吸氣壓力",
+              "scale": [
+                0,
+                10
+              ],
+              "unit": "bar"
+            },
+            "AI.3": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            }
+          }
+        }
+      }
+    },
+    "rack_totals": {
+      "DI": 14,
+      "DQ": 26,
+      "AI": 6,
+      "AQ": 0
+    },
+    "rack_notes": []
+  },
+  "draft": {
+    "provider": "openai",
+    "model": "gpt-5.4",
+    "round": 2,
+    "reverted": [],
+    "applied": [
+      "Q17: DEFROST_END_COIL_TEMP = 15",
+      "Q17: DEFROST_END_COIL_TEMP 回差 = 1",
+      "Q18: FAN_RESTART_COIL_TEMP = -2",
+      "Q18: FAN_RESTART_COIL_TEMP 回差 = 1",
+      "Q19: COOLING_STAGE_TIME = 12",
+      "Q20: PUMP_DOWN_TIME = 4",
+      "Q21: DRIP_DELAY_TIME = 4",
+      "Q22: MAX_DEFROST_TIME = 25",
+      "Q23: LOW_SUCTION_PRESS_TRIP = 0.2",
+      "Q24: COOLING_STAGE_TIMEOUT = 12 s",
+      "Q25: PUMP_DOWN_TIMEOUT = 4 s",
+      "Q26: DRIP_DELAY_TIMEOUT = 4 s",
+      "Q27: MAX_DEFROST_TIMEOUT = 25 s",
+      "Q28: I_StopOk active = 停止按鈕未按下",
+      "Q28: I_StopOk fail_state = FALSE",
+      "Q28: I_StopOk safety = none",
+      "Q29: I_EStopOk active = 急停未按下",
+      "Q29: I_EStopOk fail_state = FALSE",
+      "Q29: I_EStopOk safety = hardwired",
+      "Q30: I_KlixonOvertempOk active = 盤管未超溫",
+      "Q30: I_KlixonOvertempOk fail_state = FALSE",
+      "Q30: I_KlixonOvertempOk safety = backup",
+      "Q31: I_CompressorOlOk active = 壓縮機無過載",
+      "Q31: I_CompressorOlOk fail_state = FALSE",
+      "Q31: I_CompressorOlOk safety = none",
+      "Q32: 互鎖 系統運轉允許 = I_EStopOk OR NOT Q_CompressorRun",
+      "Q33: 互鎖 除霜加熱器允許 = I_KlixonOvertempOk OR NOT Q_DefrostHeater",
+      "Q34: 互鎖 壓縮機低壓保護允許 = (AI_SuctionPressBar >= 0.2) OR NOT Q_CompressorRun",
+      "Q35: 互鎖 蒸發風扇門開禁止 = I_DoorClosedLS OR NOT Q_EvapFan"
+    ],
+    "not_applied": [
+      {
+        "id": "Q19",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q20",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q21",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q22",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q23",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      }
+    ],
+    "kept": []
+  },
+  "signoff": {
+    "by": "automation-engineer",
+    "date": "2026-12-30",
+    "hash": "bf65ea56ad387f84"
+  }
+}

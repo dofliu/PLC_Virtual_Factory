@@ -291,7 +291,9 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
     }
   }, [rackLayout, imgVersion, state, hoveredKey, selectedTagSet, boolDiRows, boolDqRows, aiRows, aqRows]);
 
-  const formatRowVal = (row: WiringBindingRow): { text: string; active: boolean; isFault?: boolean } => {
+  const formatRowVal = (
+    row: WiringBindingRow
+  ): { text: string; active: boolean; isFault?: boolean; isWarn?: boolean; title?: string } => {
     const raw = row.direction === 'plant_to_plc' ? inputs[row.plc_tag] : outputs[row.plc_tag];
     if (row.data_type === 'BOOL') {
       const b = Boolean(raw);
@@ -299,20 +301,26 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
     }
     const an = state?.plc.analog_telemetry?.[row.plc_tag];
     if (an) {
+      const title = `${an.module} (${an.range}) · raw=${an.raw}${an.signal !== null && an.signal !== undefined ? ` · ${an.signal.toFixed(2)} ${an.signal_unit}` : ''}${an.eng_min != null && an.eng_max != null ? ` · 量程 ${an.eng_min}..${an.eng_max} ${an.eng_unit}` : ''} · ${an.state_text}`;
       if (an.is_fault) {
-        return { text: `${an.state_text} (${an.raw})`, active: true, isFault: true };
+        return { text: `${an.state_text} (${an.raw})`, active: true, isFault: true, title };
       }
+      const isWarn = an.state === 'over' || an.state === 'under';
       if (an.eng !== null && an.eng !== undefined) {
         return {
           text: `${an.eng.toFixed(1)} ${an.eng_unit} (${an.signal?.toFixed(1) ?? ''}${an.signal_unit})`.trim(),
-          active: Math.abs(an.raw) > 10,
+          active: Math.abs(an.raw) > 10 || Math.abs(an.eng) > 0.05,
+          isWarn,
+          title,
         };
       }
-      return { text: an.text || String(an.raw), active: Math.abs(an.raw) > 10 };
+      return { text: an.text || String(an.raw), active: Math.abs(an.raw) > 10, isWarn, title };
     }
     const num = Number(raw ?? 0);
-    return { text: row.data_type === 'INT' ? String(Math.round(num)) : `${num.toFixed(1)}`, active: num > 0.5 };
+    return { text: row.data_type === 'INT' ? String(Math.round(num)) : `${num.toFixed(1)}`, active: Math.abs(num) > 0.05 };
   };
+
+  const analogEntries = Object.values(state?.plc.analog_telemetry ?? {});
 
   return (
     <div className="rack-workbench">
@@ -322,8 +330,8 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
           <span className="rack-hw-title">
             S7-1200 機架 ({modules.map((m) => m.model.split(' ').slice(0, 2).join(' ')).join(' + ')})
           </span>
-          <span className={`rack-cpu-pill ${isAlarm ? 'err' : running ? 'run' : 'stop'}`}>
-            {isAlarm ? 'ERROR' : running ? 'RUN' : 'STOP'}
+          <span className={`rack-cpu-pill ${isAlarm || analogEntries.some((a) => a.is_fault) ? 'err' : running ? 'run' : 'stop'}`}>
+            {isAlarm || analogEntries.some((a) => a.is_fault) ? 'ERROR' : running ? 'RUN' : 'STOP'}
           </span>
         </div>
 
@@ -352,6 +360,40 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
             <div className="rack-loading">載入 PLC_ST_Auto S7-1200 模組圖資...</div>
           )}
         </div>
+
+        {analogEntries.length > 0 && (
+          <div className="rack-analog-strip" title="S7-1200 類比通道即時工程值、電流/電壓與診斷狀態">
+            {analogEntries.slice(0, 4).map((an) => (
+              <div
+                key={an.plc_tag}
+                className={`rack-analog-item ${an.is_fault ? 'fault' : an.state === 'over' || an.state === 'under' ? 'warn' : ''}`}
+                onClick={() => {
+                  const dev = findDeviceByTag(an.plc_tag);
+                  onSelectDevice(dev ? dev.id : null, an.plc_tag);
+                }}
+              >
+                <div className="ra-top">
+                  <span className="ra-tag">{an.address} {an.plc_tag}</span>
+                  <span className="ra-val">
+                    {an.is_fault
+                      ? `${an.state_text} (${an.raw})`
+                      : an.eng !== null && an.eng !== undefined
+                      ? `${an.eng.toFixed(1)} ${an.eng_unit}`
+                      : `${an.raw}`}
+                  </span>
+                  <span className={`ra-pill ${an.is_fault ? 'fault' : an.state === 'over' || an.state === 'under' ? 'warn' : 'ok'}`}>
+                    {an.signal !== null && an.signal !== undefined ? `${an.signal.toFixed(1)}${an.signal_unit}` : an.state_text}
+                  </span>
+                </div>
+                {typeof an.pct === 'number' && !an.is_fault && (
+                  <div className="ra-bar">
+                    <div className="ra-fill" style={{ width: `${Math.max(0, Math.min(100, an.pct))}%` }} />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Right: Dynamic Terminal Wiring Matrix (Digital + Analog) */}
@@ -363,13 +405,14 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
           </div>
           <div className="terminal-list">
             {diRows.map((row) => {
-              const { text, active } = formatRowVal(row);
+              const { text, active, isFault, isWarn, title } = formatRowVal(row);
               const isSelected = selectedTagSet.has(row.plc_tag.toLowerCase());
               const hi = hoveredKey === row.plc_tag || isSelected;
               return (
                 <div
                   key={row.plc_tag}
-                  className={`term-row ${active ? 'di-lit' : ''} ${hi ? 'hi' : ''} ${isSelected ? 'selected' : ''}`}
+                  className={`term-row ${isFault ? 'fault-lit' : active ? 'di-lit' : ''} ${hi ? 'hi' : ''} ${isSelected ? 'selected' : ''}`}
+                  title={title}
                   onMouseEnter={() => setHoveredKey(row.plc_tag)}
                   onMouseLeave={() => setHoveredKey(null)}
                   onClick={() => {
@@ -378,13 +421,13 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
                   }}
                 >
                   <span className="term-addr">{row.address}</span>
-                  <span className={`term-led ${active ? 'on-di' : ''}`} />
+                  <span className={`term-led ${isFault ? 'on-fault' : active ? 'on-di' : ''}`} />
                   <span className="term-tag">{row.plc_tag}</span>
-                  <span className={`term-ct ${row.contact === 'NC' ? 'nc' : ''}`}>
+                  <span className={`term-ct ${isFault ? 'fault' : row.contact === 'NC' ? 'nc' : row.data_type !== 'BOOL' ? 'analog' : ''}`}>
                     {row.data_type === 'BOOL' ? row.contact : 'AI'}
                   </span>
                   <span className="term-dev">{row.description}</span>
-                  <span className="term-bit">{text}</span>
+                  <span className={`term-bit ${isFault ? 'fault' : isWarn ? 'warn' : ''}`}>{text}</span>
                 </div>
               );
             })}
@@ -398,13 +441,14 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
           </div>
           <div className="terminal-list">
             {dqRows.map((row) => {
-              const { text, active } = formatRowVal(row);
+              const { text, active, isFault, isWarn, title } = formatRowVal(row);
               const isSelected = selectedTagSet.has(row.plc_tag.toLowerCase());
               const hi = hoveredKey === row.plc_tag || isSelected;
               return (
                 <div
                   key={row.plc_tag}
-                  className={`term-row ${active ? 'dq-lit' : ''} ${hi ? 'hi' : ''} ${isSelected ? 'selected' : ''}`}
+                  className={`term-row ${isFault ? 'fault-lit' : active ? 'dq-lit' : ''} ${hi ? 'hi' : ''} ${isSelected ? 'selected' : ''}`}
+                  title={title}
                   onMouseEnter={() => setHoveredKey(row.plc_tag)}
                   onMouseLeave={() => setHoveredKey(null)}
                   onClick={() => {
@@ -413,11 +457,13 @@ export const PLCRackMonitor: React.FC<PLCRackMonitorProps> = ({
                   }}
                 >
                   <span className="term-addr">{row.address}</span>
-                  <span className={`term-led ${active ? 'on-dq' : ''}`} />
+                  <span className={`term-led ${isFault ? 'on-fault' : active ? 'on-dq' : ''}`} />
                   <span className="term-tag">{row.plc_tag}</span>
-                  <span className="term-ct out">{row.data_type === 'BOOL' ? 'DO' : 'AQ'}</span>
+                  <span className={`term-ct out ${isFault ? 'fault' : row.data_type !== 'BOOL' ? 'analog' : ''}`}>
+                    {row.data_type === 'BOOL' ? 'DO' : 'AQ'}
+                  </span>
                   <span className="term-dev">{row.description}</span>
-                  <span className="term-bit">{text}</span>
+                  <span className={`term-bit ${isFault ? 'fault' : isWarn ? 'warn' : ''}`}>{text}</span>
                 </div>
               );
             })}

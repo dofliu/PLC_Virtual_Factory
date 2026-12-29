@@ -895,7 +895,7 @@ html, body, #root {
 
 .term-row {
   display: grid;
-  grid-template-columns: 48px 10px 110px 28px 1fr 16px;
+  grid-template-columns: 48px 10px 110px 28px 1fr auto;
   align-items: center;
   gap: 6px;
   padding: 3px 7px;
@@ -915,6 +915,11 @@ html, body, #root {
 .term-row.dq-lit {
   background: #f0fdf4;
   border-color: #bbf7d0;
+}
+
+.term-row.fault-lit {
+  background: #fef2f2;
+  border-color: #fca5a5;
 }
 
 .term-row.hi {
@@ -946,6 +951,11 @@ html, body, #root {
   box-shadow: 0 0 6px rgba(22, 163, 74, 0.7);
 }
 
+.term-led.on-fault {
+  background: #dc2626;
+  box-shadow: 0 0 6px rgba(220, 38, 38, 0.8);
+}
+
 .term-tag {
   font-family: var(--mono);
   font-weight: 700;
@@ -968,6 +978,8 @@ html, body, #root {
 
 .term-ct.nc { background: #fef3c7; color: #92400e; }
 .term-ct.out { background: #dcfce7; color: #166534; }
+.term-ct.analog { background: #e0f2fe; color: #0369a1; }
+.term-ct.fault { background: #fee2e2; color: #b91c1c; }
 
 .term-dev {
   font-size: 10.5px;
@@ -982,6 +994,81 @@ html, body, #root {
   font-weight: 800;
   text-align: right;
   color: #334155;
+  white-space: nowrap;
+}
+
+.term-bit.warn { color: #b45309; }
+.term-bit.fault { color: #dc2626; }
+
+.rack-analog-strip {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 76px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.rack-analog-item {
+  background: #ffffff;
+  border: 1px solid #d1d9e4;
+  border-radius: 5px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.rack-analog-item.warn { border-color: #fcd34d; background: #fffbeb; }
+.rack-analog-item.fault { border-color: #fca5a5; background: #fef2f2; }
+
+.ra-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.ra-tag {
+  color: #334155;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.ra-val {
+  color: #0f172a;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.ra-pill {
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ra-pill.ok { background: #e0f2fe; color: #0369a1; }
+.ra-pill.warn { background: #fef3c7; color: #b45309; }
+.ra-pill.fault { background: #fee2e2; color: #b91c1c; }
+
+.ra-bar {
+  margin-top: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.ra-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0284c7, #22c55e);
+  transition: width 0.12s ease;
 }
 
 /* ---- Tab 2: Online Watch Table + Timer Progress Bars ---- */

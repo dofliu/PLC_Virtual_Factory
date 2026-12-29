@@ -240,7 +240,11 @@ class DynamicCustomScene(BaseScene):
         for fs in self._faults.statuses():
             signals[f"fault.{fs.id}"] = fs.active
         extra = self.read_plant_sensors() or {}
-        signals.update(extra)
+        for k, v in extra.items():
+            # OP-01 panel.* and FaultManager fault.* are authoritative on DynamicCustomScene
+            if k.startswith("panel.") or (k.startswith("fault.") and k in signals):
+                continue
+            signals[k] = v
         return signals
 
     def handle_operator_action(self, action: str, payload: dict[str, Any] | None = None) -> None:

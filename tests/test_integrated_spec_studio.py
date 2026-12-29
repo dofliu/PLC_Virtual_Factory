@@ -462,3 +462,177 @@ def test_analog_scale_enrichment_timing_conflicts_and_polarity_guard() -> None:
             assert st_f.plc.inputs["I_TankLevelOk"] is False
         finally:
             runner.close()
+
+
+def test_step3_cpu_analog_enrichment_and_stage2_real_eng_guards() -> None:
+    import json
+    import tempfile
+    from virtual_factory.ai_builder.custom_generator import (
+        _check_stage2_real_eng_mismatch,
+        _verify_stage2,
+    )
+    from virtual_factory.plc_adapter.hw_bridge import evaluate_analog_telemetry
+    from virtual_factory.spec_studio.spec_service import (
+        _extract_analog_scale,
+        recommend_rack_from_spec,
+        validate_spec,
+    )
+    from virtual_factory.wiring.mapper import WiringMap
+
+    # 1. Negative range, Ampere unit, and signal-range skipping (4-20 mA skipped in favor of -30..30 °C)
+    assert _extract_analog_scale("4-20mA (-30..30 °C)") == ([-30, 30], "°C")
+    assert _extract_analog_scale("主軸馬達電流 0-50 A") == ([0, 50], "A")
+
+    # 2. CPU onboard AI enrichment & requirement fallback when io.comment omits scale
+    cpu_only_spec = {
+        "spec_version": 1,
+        "project": "ColdRoomMini",
+        "requirement": "AI_RoomTempC (REAL, -30..30 °C)：冷庫溫度\nAI_CurrentA (REAL, 0..50 A)：電流",
+        "units": [
+            {
+                "name": "ColdRoomMini",
+                "io": [
+                    {"name": "I_StartPB", "type": "BOOL", "direction": "IN", "contact": "NO", "active": "start"},
+                    {"name": "AI_RoomTempC", "type": "REAL", "direction": "IN", "kind": "AI", "comment": "冷庫溫度"},
+                    {"name": "AI_CurrentA", "type": "REAL", "direction": "IN", "kind": "AI", "comment": "電流"},
+                    {"name": "Q_Comp", "type": "BOOL", "direction": "OUT"},
+                ],
+                "setpoints": [],
+                "timeouts": [],
+                "sequences": [{"name": "Run", "steps": ["Cool"]}],
+                "interlocks": [],
+                "safety_functions": [],
+                "open_questions": [],
+            }
+        ],
+    }
+    rec = recommend_rack_from_spec(cpu_only_spec)
+    assert isinstance(rec["cpu"], dict)
+    assert rec["cpu"]["analog"]["AI.0"]["range"] == "0-10V"
+    assert rec["cpu"]["analog"]["AI.0"]["scale"] == [-30, 30]
+    assert rec["cpu"]["analog"]["AI.0"]["unit"] == "°C"
+    assert rec["cpu"]["analog"]["AI.1"]["scale"] == [0, 50]
+    assert rec["cpu"]["analog"]["AI.1"]["unit"] == "A"
+
+    val = validate_spec(cpu_only_spec)
+    assert "%IW64" in val["analog_scales"]
+    assert val["analog_scales"]["%IW64"]["eng_min"] == -30
+    assert val["analog_scales"]["%IW64"]["unit"] == "°C"
+
+    wmap = WiringMap.model_validate(
+        {
+            "scene_id": "cold_mini",
+            "entries": [
+                {"plc_tag": "I_StartPB", "plant_signal": "panel.start_pb", "direction": "plant_to_plc", "data_type": "BOOL", "address": "%I0.0", "contact": "NO", "invert": False},
+                {"plc_tag": "AI_RoomTempC", "plant_signal": "sensor.room_temp_c", "direction": "plant_to_plc", "data_type": "REAL", "address": "%IW64", "contact": "ANALOG", "invert": False},
+                {"plc_tag": "AI_CurrentA", "plant_signal": "sensor.current_a", "direction": "plant_to_plc", "data_type": "REAL", "address": "%IW66", "contact": "ANALOG", "invert": False},
+                {"plc_tag": "Q_Comp", "plant_signal": "actuator.comp", "direction": "plc_to_plant", "data_type": "BOOL", "address": "%Q0.0", "contact": "NO", "invert": False},
+            ],
+        }
+    )
+    tel = evaluate_analog_telemetry(
+        {k: v for k, v in rec.items() if k in ("name", "cpu", "slots")},
+        wmap,
+        {"AI_RoomTempC": -18.0, "AI_CurrentA": 25.0},
+    )
+    assert tel["AI_RoomTempC"]["data_type"] == "REAL"
+    assert abs(tel["AI_RoomTempC"]["eng"] - (-18.0)) < 0.01
+    assert abs(tel["AI_RoomTempC"]["pct"] - 20.0) <= 0.1
+    assert abs(tel["AI_CurrentA"]["pct"] - 50.0) <= 0.1
+
+    # 3. Stage 2 static guard catches accidental eng_to_raw() on REAL tags
+    bad_physics_static = (
+        "def read_plant_sensors(self):\n"
+        "    return {'sensor.room_temp_c': self.eng_to_raw('%IW64', eng=-18.0)}\n"
+    )
+    static_errs = _check_stage2_real_eng_mismatch(bad_physics_static, wmap)
+    assert len(static_errs) >= 1
+    assert "REAL" in static_errs[0]
+
+    # 4. Stage 2 runtime guard catches unflagged raw-magnitude (e.g. 16589) output on a REAL tag
+    st_code = (
+        "PROGRAM ColdMini\n"
+        "VAR_INPUT\n  I_StartPB : BOOL;\n  AI_RoomTempC : REAL;\n  AI_CurrentA : REAL;\nEND_VAR\n"
+        "VAR_OUTPUT\n  Q_Comp : BOOL;\nEND_VAR\n"
+        "VAR\n  state : INT;\nEND_VAR\n"
+        "IF I_StartPB THEN state := 10; END_IF;\n"
+        "Q_Comp := (state = 10) AND (AI_CurrentA < 45.0);\n"
+        "END_PROGRAM\n"
+    )
+    bad_physics_runtime = """
+from typing import Any
+from virtual_factory.engine.dynamic_scene import DynamicCustomScene
+
+class BadRuntimeScene(DynamicCustomScene):
+    def reset_plant(self) -> None:
+        self._on = False
+    def apply_plant_commands(self, plant_cmds: dict[str, Any]) -> None:
+        self._on = bool(plant_cmds.get("actuator.comp", False))
+    def step_plant(self, dt_s: float) -> None:
+        pass
+    def read_plant_sensors(self) -> dict[str, Any]:
+        return {"sensor.room_temp_c": -18.0, "sensor.current_a": 16589.0}
+    def export_custom_state(self) -> dict[str, Any]:
+        return {"on": self._on}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "cold_mini"
+        d.mkdir()
+        (d / "manifest.json").write_text(json.dumps({"scene_id": "cold_mini", "faults": []}), encoding="utf-8")
+        (d / "rack.json").write_text(json.dumps({k: v for k, v in rec.items() if k in ("name", "cpu", "slots")}), encoding="utf-8")
+        (d / "program.st").write_text(st_code, encoding="utf-8")
+        (d / "wiring_map.json").write_text(json.dumps(wmap.model_dump()), encoding="utf-8")
+        _, rt_errs = _verify_stage2(d, bad_physics_runtime)
+        assert any("REAL" in e and "16589" in e for e in rt_errs), f"Expected runtime REAL guard error, got: {rt_errs}"
+
+
+def test_panel_override_guard_and_time_scale_blink_exclusion() -> None:
+    import json
+    from virtual_factory.ai_builder.custom_loader import load_custom_scene_from_dir
+    from virtual_factory.engine.sim_runner import SimulationRunner
+    from virtual_factory.spec_studio.spec_service import compute_spec_time_scale
+
+    # 1. tBlink T#500ms must not mask setpoint dwell durations (12+4+4=20s -> 3x)
+    spec_with_setpoints = {
+        "spec_version": 1,
+        "project": "DefrostTimeTest",
+        "units": [
+            {
+                "name": "U1",
+                "io": [],
+                "setpoints": [
+                    {"name": "COOLING_STAGE_TIME", "value": 12, "unit": "s", "source": "user"},
+                    {"name": "PUMP_DOWN_TIME", "value": 4, "unit": "s", "source": "user"},
+                    {"name": "DRIP_DELAY_TIME", "value": 4, "unit": "s", "source": "user"},
+                    {"name": "MAX_DEFROST_TIME", "value": 25, "unit": "s", "source": "user"},
+                ],
+                "timeouts": [
+                    {"name": "MAX_DEFROST_TIMEOUT", "seconds": 25, "source": "user"},
+                ],
+            }
+        ],
+    }
+    st_with_blink = "tBlink(IN := NOT tBlink.Q, PT := T#500ms);\ntMax(IN := TRUE, PT := T#25s);\n"
+    ts = compute_spec_time_scale(spec_with_setpoints, st_with_blink)
+    assert ts["estimated_cycle_s"] == 45.0 or ts["estimated_cycle_s"] >= 20.0
+    assert ts["time_scale"] >= 3.0
+
+    # 2. Verify cold_storage_defrost_cell preserves OP-01 panel.* controls & analog scales
+    cs_dir = ROOT / "custom_scenes" / "cold_storage_defrost_cell"
+    if cs_dir.is_dir():
+        runner = SimulationRunner(scene=load_custom_scene_from_dir(cs_dir))
+        try:
+            st0 = runner.tick(3)
+            assert "IDLE" in st0.plc.state_label
+            assert st0.plc.analog_telemetry["AI_RoomTempC"]["eng_unit"] == "°C"
+            assert st0.plc.analog_telemetry["AI_SuctionPressBar"]["eng_unit"] == "bar"
+            runner.operator_action("start_pulse", {"duration_s": 0.2})
+            st_run = runner.tick(10)
+            assert "COOLING" in st_run.plc.state_label
+            runner.operator_action("stop_pulse", {"duration_s": 0.2})
+            st_stop = runner.tick(12)
+            assert "IDLE" in st_stop.plc.state_label
+        finally:
+            runner.close()
+
+

@@ -164,32 +164,50 @@ def _count_io(spec: dict[str, Any]) -> dict[str, int]:
 
 
 def _extract_analog_scale(text: str) -> tuple[list[float], str] | None:
-    """Parse engineering range & unit from comments like '0-100 mS/cm', '0..100°C', '0–10 bar'."""
+    """Parse engineering range & unit from comments like '-30..30 °C', '0-100 mS/cm', '0-50 A'."""
     if not text:
         return None
-    m = re.search(
-        r"(-?\d+(?:\.\d+)?)\s*(?:\.\.|…|–|—|~|～|-|to)\s*(-?\d+(?:\.\d+)?)\s*(mS/cm|µS/cm|°C|degC|bar|kPa|MPa|rpm|RPM|m³/h|L/min|m/s|MW|kW|Hz|%|mm|cm|m)?",
-        text,
+    pattern = re.compile(
+        r"(-?\d+(?:\.\d+)?)\s*(?:\.\.|…|–|—|~|～|-|to)\s*\+?(-?\d+(?:\.\d+)?)\s*"
+        r"(mS/cm|µS/cm|uS/cm|°C|degC|bar|mbar|kPa|MPa|psi|rpm|RPM|m³/h|L/min|m/s|MW|kW|W|Hz|mA|mV|ppm|pH|%|mm|cm|m|A|V|K)?\b",
         re.IGNORECASE,
     )
-    if not m:
+    for m in pattern.finditer(text):
+        lo, hi = float(m.group(1)), float(m.group(2))
+        if hi <= lo:
+            continue
+        unit = (m.group(3) or "").strip()
+        if unit.lower() == "degc":
+            unit = "°C"
+        # Skip electrical signal-level ranges (e.g. 4-20 mA, 0-20 mA, 0-10 V) in favor of engineering scale
+        if unit.lower() in ("ma", "v") and lo in (0.0, 4.0, -10.0) and hi in (10.0, 20.0, 5.0):
+            continue
+        lo_out: int | float = int(lo) if lo.is_integer() else lo
+        hi_out: int | float = int(hi) if hi.is_integer() else hi
+        return [lo_out, hi_out], unit
+    return None
+
+
+def _extract_scale_from_requirement(spec: dict[str, Any], tag_name: str) -> tuple[list[float], str] | None:
+    """Fallback: scan spec.requirement lines mentioning `tag_name` for engineering range/unit."""
+    req = str(spec.get("requirement") or "")
+    if not req or not tag_name:
         return None
-    lo, hi = float(m.group(1)), float(m.group(2))
-    if hi <= lo:
-        return None
-    unit = (m.group(3) or "").strip()
-    if unit.lower() == "degc":
-        unit = "°C"
-    lo_out: int | float = int(lo) if lo.is_integer() else lo
-    hi_out: int | float = int(hi) if hi.is_integer() else hi
-    return [lo_out, hi_out], unit
+    low_tag = tag_name.lower()
+    for line in req.splitlines():
+        if low_tag in line.lower():
+            parsed = _extract_analog_scale(line)
+            if parsed:
+                return parsed
+    return None
 
 
 def _enrich_rack_analog_scales(cfg: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
-    """Propagate engineering scale/unit from spec analog I/O comments onto rack slot analog dicts."""
+    """Propagate engineering scale/unit from spec analog I/O comments (or requirement) onto CPU & SM slots."""
     slots = cfg.get("slots")
     if not isinstance(slots, dict):
-        return cfg
+        slots = {}
+        cfg["slots"] = slots
     ai_points: list[dict[str, Any]] = []
     aq_points: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -211,10 +229,16 @@ def _enrich_rack_analog_scales(cfg: dict[str, Any], spec: dict[str, Any]) -> dic
             else:
                 ai_points.append(r)
 
+    def _point_scale(pt: dict[str, Any]) -> tuple[list[float], str] | None:
+        return _extract_analog_scale(str(pt.get("comment") or "")) or _extract_scale_from_requirement(
+            spec, str(pt.get("name") or "")
+        )
+
     def _apply_list(points: list[dict[str, Any]], kind: str) -> None:
         if not points:
             return
         pt_idx = 0
+        # 1. Assign to expansion SM analog modules first (matching S7-1200 %IW112+ / %QW112+ convention)
         for slot_k in sorted(slots.keys(), key=lambda x: int(x) if str(x).isdigit() else 99):
             slot_val = slots[slot_k]
             model_name = str(slot_val.get("model") if isinstance(slot_val, dict) else slot_val)
@@ -231,7 +255,7 @@ def _enrich_rack_analog_scales(cfg: dict[str, Any], spec: dict[str, Any]) -> dic
                         break
                     pt = points[pt_idx]
                     pt_idx += 1
-                    parsed = _extract_analog_scale(str(pt.get("comment") or ""))
+                    parsed = _point_scale(pt)
                     ch_key = f"{kind}.{ch_i}"
                     entry = dict(analog_map.get(ch_key) or {"range": "4-20mA"})
                     entry.setdefault("range", "4-20mA")
@@ -242,6 +266,43 @@ def _enrich_rack_analog_scales(cfg: dict[str, Any], spec: dict[str, Any]) -> dic
                     if pt.get("comment"):
                         entry["note"] = str(pt["comment"])
                     analog_map[ch_key] = entry
+
+        # 2. If remaining points (or no expansion SM analog card), bind onto CPU onboard AI (0-10V) / 1215C AQ (0-20mA)
+        if pt_idx < len(points):
+            cpu_val = cfg.get("cpu")
+            cpu_model = str(cpu_val.get("model") if isinstance(cpu_val, dict) else cpu_val or "")
+            has_cpu_ai = kind == "AI" and ("1211" in cpu_model or "1212" in cpu_model or "1214" in cpu_model or "1215" in cpu_model or "1217" in cpu_model)
+            has_cpu_aq = kind == "AQ" and ("1215" in cpu_model or "1217" in cpu_model)
+            if has_cpu_ai or has_cpu_aq:
+                existing_analog = dict(cpu_val.get("analog") or {}) if isinstance(cpu_val, dict) else {}
+                default_rng = "0-10V" if kind == "AI" else "0-20mA"
+                new_entries: dict[str, Any] = {}
+                has_parsed_scale = isinstance(cpu_val, dict) and bool(existing_analog)
+                for ch_i in range(2):
+                    if pt_idx >= len(points):
+                        break
+                    pt = points[pt_idx]
+                    pt_idx += 1
+                    parsed = _point_scale(pt)
+                    ch_key = f"{kind}.{ch_i}"
+                    entry = dict(existing_analog.get(ch_key) or {"range": default_rng})
+                    entry.setdefault("range", default_rng)
+                    if parsed:
+                        entry["scale"], unit_s = parsed
+                        if unit_s:
+                            entry["unit"] = unit_s
+                        has_parsed_scale = True
+                    if pt.get("comment"):
+                        entry["note"] = str(pt["comment"])
+                    new_entries[ch_key] = entry
+                # Preserve cpu as string unless an engineering scale or explicit dict already exists
+                if has_parsed_scale:
+                    if isinstance(cpu_val, str):
+                        cpu_val = {"model": cpu_val, "analog": {}}
+                        cfg["cpu"] = cpu_val
+                    if isinstance(cpu_val, dict):
+                        analog_map = cpu_val.setdefault("analog", {})
+                        analog_map.update(new_entries)
 
     _apply_list(ai_points, "AI")
     _apply_list(aq_points, "AQ")
@@ -399,8 +460,10 @@ def compute_spec_time_scale(
     pass Stage 2 closed-loop verification without altering signed ST constants.
     """
     dwell_sum_s = 0.0
+    setpoint_dwell_s = 0.0
     fallback_timeout_s = 0.0
     watchdog_tokens = ("timeout", "watchdog", "wd", "alarm", "err", "fault", "trip", "overtime")
+    aux_timer_tokens = watchdog_tokens + ("blink", "flash", "heartbeat", "debounce")
 
     if control_spec:
         for u in control_spec.get("units") or []:
@@ -416,20 +479,36 @@ def compute_spec_time_scale(
                     fallback_timeout_s = max(fallback_timeout_s, sec)
                 else:
                     dwell_sum_s += sec
+            for sp in u.get("setpoints") or []:
+                raw_val = sp.get("value")
+                unit_s = str(sp.get("unit") or "").strip().lower()
+                if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)) or unit_s not in ("s", "sec", "秒"):
+                    continue
+                sec = float(raw_val)
+                if sec <= 0.0:
+                    continue
+                label = f"{sp.get('name', '')} {sp.get('comment', '')}".lower()
+                if any(tok in label for tok in watchdog_tokens) or "逾時" in str(sp.get("comment", "")):
+                    fallback_timeout_s = max(fallback_timeout_s, sec)
+                else:
+                    setpoint_dwell_s += sec
+
+    if dwell_sum_s <= 0.0 and setpoint_dwell_s > 0.0:
+        dwell_sum_s = setpoint_dwell_s
 
     if dwell_sum_s <= 0.0 and st_code:
-        # Fallback: sum non-watchdog T#... literals from ST constants / TON calls
+        # Fallback: sum non-watchdog / non-blink T#... literals from ST constants / TON calls
         unit_mul = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
         for line in st_code.splitlines():
             low = line.lower()
-            if any(tok in low for tok in watchdog_tokens):
+            if any(tok in low for tok in aux_timer_tokens):
                 continue
             for m in re.finditer(r"T#(\d+(?:\.\d+)?)(ms|s|m|h)\b", line, re.IGNORECASE):
                 val = float(m.group(1)) * unit_mul[m.group(2).lower()]
                 if 0.0 < val <= 3600.0:
                     dwell_sum_s += val
 
-    estimated_cycle_s = round(dwell_sum_s if dwell_sum_s > 0.0 else (fallback_timeout_s * 0.6), 2)
+    estimated_cycle_s = round(max(dwell_sum_s, fallback_timeout_s * 0.6), 2)
     if estimated_cycle_s <= target_window_s:
         scale = 1.0
         reason = "標準節拍（<= 7s），維持 1x 即時驗證"
@@ -457,6 +536,7 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
         plan_stale_flag = bool(_spec_edit_mod().plan_stale(spec))
     except Exception:
         plan_stale_flag = False
+    rec_rack = recommend_rack_from_spec(spec)
     try:
         raw_scales = sp.analog_scales(spec)
         analog_scales_map = {
@@ -471,6 +551,26 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
         }
     except Exception:
         analog_scales_map = {}
+    if not analog_scales_map:
+        try:
+            from ..plc_adapter.hw_bridge import parse_plc_st_auto_rack
+
+            parsed_rk = parse_plc_st_auto_rack(rec_rack)
+            for addr, meta in parsed_rk.analog_by_addr.items():
+                sc = meta.get("scale")
+                if isinstance(sc, list) and len(sc) == 2:
+                    ch_obj = parsed_rk.get_channel(addr)
+                    r0, r1 = (ch_obj.r0, ch_obj.r1) if ch_obj is not None else (0, 27648)
+                    eng_unit = (ch_obj.unit if ch_obj is not None else "") or str(meta.get("scale_unit") or "")
+                    analog_scales_map[addr] = {
+                        "raw_min": r0,
+                        "raw_max": r1,
+                        "eng_min": sc[0],
+                        "eng_max": sc[1],
+                        "unit": eng_unit,
+                    }
+        except Exception:
+            pass
     return {
         "spec": spec,
         "spec_hash": sp.spec_hash(spec),
@@ -480,7 +580,7 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
         "issues": issues,
         "signoff_state": state,
         "signoff_message": msg,
-        "recommended_rack": recommend_rack_from_spec(spec),
+        "recommended_rack": rec_rack,
         "io_summary": _count_io(spec),
         "reverted": list(draft_meta.get("reverted") or []),
         "plan": spec.get("plan"),

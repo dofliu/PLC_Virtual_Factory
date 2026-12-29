@@ -1,0 +1,354 @@
+{
+  "scene_name": "CELL-AI · 冷鏈低溫庫蒸發器除霜與氣閘門控站",
+  "description": "低溫冷庫工作站，執行製冷、抽空、電熱除霜、滴水延時與復冷開風扇流程，並連動庫門氣閘風門簾與安全保護。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1214C DC/DC/DC"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "插槽 2 · SM 1222 DQ16"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "插槽 3 · SM 1231 AI4"
+    }
+  ],
+  "faults": [
+    {
+      "id": "estop_trip",
+      "label": "急停觸發",
+      "description": "急停安全迴路斷開，警報碼 1。",
+      "category": "electrical"
+    },
+    {
+      "id": "klixon_overtemp_trip",
+      "label": "除霜超溫極限跳脫",
+      "description": "雙金屬超溫極限開關動作，立即切斷除霜加熱，警報碼 2。",
+      "category": "electrical"
+    },
+    {
+      "id": "compressor_overload_trip",
+      "label": "壓縮機熱過載",
+      "description": "壓縮機過載保護跳脫，壓縮機停止，警報碼 3。",
+      "category": "electrical"
+    },
+    {
+      "id": "analog_sensor_fault",
+      "label": "類比感測器異常",
+      "description": "溫度或吸氣壓力超出合理量測範圍，警報碼 4。",
+      "category": "sensor"
+    },
+    {
+      "id": "low_suction_pressure_trip",
+      "label": "低吸氣壓力跳脫",
+      "description": "非抽空階段吸氣壓力低於門檻並持續超時，警報碼 5。",
+      "category": "mechanical"
+    },
+    {
+      "id": "defrost_timeout_trip",
+      "label": "除霜逾時未達終止溫度",
+      "description": "最大除霜時間到仍未達盤管終止溫度，警報碼 6。",
+      "category": "material"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "COOLING (正常製冷)",
+    "20": "PUMP_DOWN (抽空)",
+    "30": "DEFROST_HEAT (電熱除霜)",
+    "40": "DRIP_DELAY (滴水延時)",
+    "50": "FAN_DELAY_RECOOL (復冷延時)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "除霜超溫極限跳脫",
+    "3": "壓縮機熱過載跳脫",
+    "4": "類比感測器異常",
+    "5": "低吸氣壓力跳脫",
+    "6": "除霜逾時未達終止溫度"
+  },
+  "hud_metrics": [
+    {
+      "label": "庫溫",
+      "key": "AI_RoomTempC",
+      "source": "plc",
+      "unit": "°C",
+      "sub": "目標 -18.0"
+    },
+    {
+      "label": "盤管溫度",
+      "key": "AI_CoilTempC",
+      "source": "plc",
+      "unit": "°C",
+      "sub": "除霜終止 15.0"
+    },
+    {
+      "label": "吸氣壓力",
+      "key": "AI_SuctionPressBar",
+      "source": "plc",
+      "unit": "bar",
+      "sub": "低壓保護"
+    },
+    {
+      "label": "除霜循環數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "cycle",
+      "sub": "完成計數"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "toggle_door",
+      "label": "切換庫門開/關",
+      "style": "metal"
+    },
+    {
+      "action": "inject_frost",
+      "label": "+ 增加結霜",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "cold_room_body",
+      "label": "低溫冷庫主體",
+      "category": "bin",
+      "worldAnchor": [
+        -0.2,
+        0.2,
+        0.15
+      ],
+      "highlightRadius": 0.55,
+      "tags": [
+        "AI_RoomTempC",
+        "AI_CoilTempC",
+        "state"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [],
+      "description": "半透明冷庫主體，可視化庫溫、盤管結霜、融霜與滴水狀態。"
+    },
+    {
+      "id": "evaporator_coil",
+      "label": "蒸發器盤管與除霜管",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.35,
+        0.28,
+        0.1
+      ],
+      "highlightRadius": 0.3,
+      "tags": [
+        "Q_DefrostHeater",
+        "Q_EvapFan",
+        "AI_CoilTempC"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.2",
+        "DQ.3"
+      ],
+      "description": "蒸發器盤管、電熱除霜管與雙軸流風扇，呈現結霜、加熱融霜與復冷開風。"
+    },
+    {
+      "id": "cold_room_door",
+      "label": "冷庫氣閘門組",
+      "category": "sensor",
+      "worldAnchor": [
+        0.55,
+        0.1,
+        0.18
+      ],
+      "highlightRadius": 0.26,
+      "tags": [
+        "I_DoorClosedLS",
+        "Q_AirCurtainFan",
+        "Q_EvapFan"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.6",
+        "DQ.4"
+      ],
+      "description": "庫門開關位置與門簾連動；開門時啟動氣閘風門簾並停蒸發風扇。"
+    },
+    {
+      "id": "air_curtain_unit",
+      "label": "氣閘風門簾",
+      "category": "actuator",
+      "worldAnchor": [
+        0.58,
+        0.34,
+        0.18
+      ],
+      "highlightRadius": 0.2,
+      "tags": [
+        "Q_AirCurtainFan",
+        "I_DoorClosedLS"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.4"
+      ],
+      "description": "頂部藍色氣閘風門簾吹風口，庫門開啟時形成空氣隔離。"
+    },
+    {
+      "id": "compressor_condensing_unit",
+      "label": "壓縮機冷凝機組",
+      "category": "actuator",
+      "worldAnchor": [
+        1.05,
+        0.12,
+        0.2
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "Q_CompressorRun",
+        "Q_LiquidSolenoid",
+        "AI_SuctionPressBar",
+        "I_CompressorOlOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.1",
+        "DQ.0",
+        "DI.5"
+      ],
+      "description": "外部壓縮機與冷凝風扇機組，顯示液管電磁閥、壓縮機運轉與吸氣壓力。"
+    },
+    {
+      "id": "safety_panel",
+      "label": "安全操作面板",
+      "category": "sensor",
+      "worldAnchor": [
+        -1.0,
+        0.12,
+        0.42
+      ],
+      "highlightRadius": 0.24,
+      "tags": [
+        "I_StartPB",
+        "I_StopOk",
+        "I_ResetPB",
+        "I_EStopOk",
+        "I_KlixonOvertempOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.0",
+        "DI.1",
+        "DI.2",
+        "DI.3",
+        "DI.4"
+      ],
+      "description": "啟動、停止、復歸、急停與除霜超溫保護對應的操作與安全訊號。"
+    },
+    {
+      "id": "tower_stack",
+      "label": "三色燈塔與蜂鳴器",
+      "category": "actuator",
+      "worldAnchor": [
+        -0.88,
+        0.42,
+        0.38
+      ],
+      "highlightRadius": 0.18,
+      "tags": [
+        "Q_TowerGreen",
+        "Q_TowerYellow",
+        "Q_TowerRed",
+        "Q_Buzzer"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.5",
+        "DQ.6",
+        "DQ.7",
+        "DQ.8"
+      ],
+      "description": "運轉、待機、警報與蜂鳴提示的狀態指示。"
+    }
+  ],
+  "scene_id": "cold_storage_defrost_cell",
+  "rack_config": {
+    "name": "ColdStorageDefrostCell 控制系統建議機架(E15 規劃,待確認)",
+    "cpu": "CPU 1214C DC/DC/DC",
+    "slots": {
+      "2": {
+        "model": "SM 1222 DQ16"
+      },
+      "3": {
+        "model": "SM 1231 AI4",
+        "analog": {
+          "AI.0": {
+            "range": "4-20mA",
+            "note": "冷庫環境溫度",
+            "scale": [
+              -30,
+              30
+            ],
+            "unit": "°C"
+          },
+          "AI.1": {
+            "range": "4-20mA",
+            "note": "蒸發器盤管溫度",
+            "scale": [
+              -30,
+              30
+            ],
+            "unit": "°C"
+          },
+          "AI.2": {
+            "range": "4-20mA",
+            "note": "壓縮機吸氣壓力",
+            "scale": [
+              0,
+              10
+            ],
+            "unit": "bar"
+          },
+          "AI.3": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          }
+        }
+      }
+    }
+  },
+  "scale_mode": "cell",
+  "created_by": "openai:gpt-5.4",
+  "recommended_time_scale": 3,
+  "estimated_cycle_s": 20.0
+}

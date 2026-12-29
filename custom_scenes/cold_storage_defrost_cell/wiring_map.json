@@ -1,0 +1,196 @@
+{
+  "scene_id": "cold_storage_defrost_cell",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕安全迴路"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停安全繼電器硬線迴路"
+    },
+    {
+      "plc_tag": "I_KlixonOvertempOk",
+      "plant_signal": "fault.klixon_overtemp_trip",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.4",
+      "contact": "NC",
+      "invert": true,
+      "description": "除霜雙金屬超溫極限開關"
+    },
+    {
+      "plc_tag": "I_CompressorOlOk",
+      "plant_signal": "fault.compressor_overload_trip",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.5",
+      "contact": "NC",
+      "invert": true,
+      "description": "壓縮機熱過載保護"
+    },
+    {
+      "plc_tag": "I_DoorClosedLS",
+      "plant_signal": "sensor.door_closed_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "冷庫門關閉極限開關"
+    },
+    {
+      "plc_tag": "AI_RoomTempC",
+      "plant_signal": "sensor.room_temp_c",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW112",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "冷庫環境溫度 -30..30 °C"
+    },
+    {
+      "plc_tag": "AI_CoilTempC",
+      "plant_signal": "sensor.coil_temp_c",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW114",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "蒸發器盤管溫度 -30..30 °C"
+    },
+    {
+      "plc_tag": "AI_SuctionPressBar",
+      "plant_signal": "sensor.suction_press_bar",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW116",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "壓縮機吸氣壓力 0..10 bar"
+    },
+    {
+      "plc_tag": "Q_LiquidSolenoid",
+      "plant_signal": "actuator.liquid_solenoid",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "液管電磁閥"
+    },
+    {
+      "plc_tag": "Q_CompressorRun",
+      "plant_signal": "actuator.compressor_run",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "主壓縮機運轉"
+    },
+    {
+      "plc_tag": "Q_DefrostHeater",
+      "plant_signal": "actuator.defrost_heater",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "電熱除霜加熱管"
+    },
+    {
+      "plc_tag": "Q_EvapFan",
+      "plant_signal": "actuator.evap_fan",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "蒸發器循環風扇"
+    },
+    {
+      "plc_tag": "Q_AirCurtainFan",
+      "plant_signal": "actuator.air_curtain_fan",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "庫門氣閘風門簾"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "燈塔紅燈"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "蜂鳴器"
+    }
+  ]
+}

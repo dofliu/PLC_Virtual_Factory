@@ -185,6 +185,7 @@ export interface PLCTimerState {
 export interface AnalogTelemetryEntry {
   plc_tag: string;
   address: string;
+  data_type?: string;
   channel_id: string;
   module: string;
   kind: string;
@@ -198,6 +199,9 @@ export interface AnalogTelemetryEntry {
   signal_unit: string;
   eng: number | null;
   eng_unit: string;
+  eng_min?: number | null;
+  eng_max?: number | null;
+  pct?: number | null;
   text: string;
 }
 

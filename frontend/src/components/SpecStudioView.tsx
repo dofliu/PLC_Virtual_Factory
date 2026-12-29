@@ -104,8 +104,8 @@ interface SpecExampleItem {
 
 interface RackSuggestion {
   name?: string;
-  cpu?: string;
-  slots?: Record<string, string>;
+  cpu?: string | { model?: string; analog?: Record<string, unknown> };
+  slots?: Record<string, string | { model?: string; analog?: Record<string, unknown> }>;
   io_summary?: { DI: number; DQ: number; AI: number; AQ: number };
 }
 
@@ -1197,7 +1197,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
             </div>
             {rackSuggestion ? (
               <div className="rack-rec-list">
-                <div className="rack-rec-item cpu">Slot 1 · {rackSuggestion.cpu}</div>
+                <div className="rack-rec-item cpu">
+                  Slot 1 · {typeof rackSuggestion.cpu === 'string' ? rackSuggestion.cpu : rackSuggestion.cpu?.model || 'CPU 1214C'}
+                </div>
                 {Object.entries(rackSuggestion.slots || {}).map(([slot, mod]) => (
                   <div key={slot} className="rack-rec-item">
                     Slot {slot} · {typeof mod === 'string' ? mod : (mod as any)?.model || JSON.stringify(mod)}

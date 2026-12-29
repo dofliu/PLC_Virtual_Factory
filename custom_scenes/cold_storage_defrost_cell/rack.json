@@ -1,0 +1,45 @@
+{
+  "name": "ColdStorageDefrostCell 控制系統建議機架(E15 規劃,待確認)",
+  "cpu": "CPU 1214C DC/DC/DC",
+  "slots": {
+    "2": {
+      "model": "SM 1222 DQ16"
+    },
+    "3": {
+      "model": "SM 1231 AI4",
+      "analog": {
+        "AI.0": {
+          "range": "4-20mA",
+          "note": "冷庫環境溫度",
+          "scale": [
+            -30,
+            30
+          ],
+          "unit": "°C"
+        },
+        "AI.1": {
+          "range": "4-20mA",
+          "note": "蒸發器盤管溫度",
+          "scale": [
+            -30,
+            30
+          ],
+          "unit": "°C"
+        },
+        "AI.2": {
+          "range": "4-20mA",
+          "note": "壓縮機吸氣壓力",
+          "scale": [
+            0,
+            10
+          ],
+          "unit": "bar"
+        },
+        "AI.3": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        }
+      }
+    }
+  }
+}

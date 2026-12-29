@@ -329,6 +329,48 @@ def _verify_stage1(
     return wmap, errors
 
 
+def _check_stage2_real_eng_mismatch(
+    physics_code: str,
+    wiring_map: WiringMap,
+) -> list[str]:
+    """Static Stage 2 guard: forbid calling `eng_to_raw()` for `REAL`/`LREAL` analog tags."""
+    real_entries = [
+        e
+        for e in wiring_map.entries
+        if e.direction == "plant_to_plc" and (e.data_type or "").upper() in ("REAL", "LREAL")
+    ]
+    if not real_entries or "eng_to_raw" not in physics_code:
+        return []
+
+    real_signals = {e.plant_signal: e for e in real_entries}
+    real_addrs = {e.address.strip().upper(): e for e in real_entries if e.address}
+    errors: list[str] = []
+
+    # 1. Direct line / dict-entry association: `"sensor.xxx": self.eng_to_raw(...)`
+    for sig, entry in real_signals.items():
+        if re.search(
+            rf"""["']{re.escape(sig)}["']\s*:\s*[^\n#]*\beng_to_raw\s*\(""",
+            physics_code,
+        ):
+            errors.append(
+                f"Stage 2 REAL 工程量防線攔截：`{entry.plc_tag}`（{sig}）在 wiring_map 型別為 `{entry.data_type}`，"
+                "ST 程式直接以工程物理量（如 °C / bar / A）比較，嚴禁呼叫 `self.eng_to_raw()` 回傳 0..27648 整數，請直接回傳 float 工程值！"
+            )
+
+    # 2. Channel address match: `self.eng_to_raw("%IW112", ...)` where %IW112 belongs to a REAL tag
+    for m in re.finditer(r"""\beng_to_raw\s*\(\s*["']([^"']+)["']""", physics_code):
+        arg = m.group(1).strip().upper()
+        if arg in real_addrs:
+            entry = real_addrs[arg]
+            msg = (
+                f"Stage 2 REAL 工程量防線攔截：通道 `{arg}` 對應 `{entry.plc_tag}`（{entry.data_type}），"
+                "不可對 REAL 點位呼叫 `self.eng_to_raw()`，請直接回傳工程物理量 float！"
+            )
+            if msg not in errors:
+                errors.append(msg)
+    return errors
+
+
 def _verify_stage2(
     staging_dir: Path,
     physics_code: str,
@@ -355,6 +397,15 @@ def _verify_stage2(
         scene = load_custom_scene_from_dir(staging_dir)
     except Exception as exc:
         return {}, [f"動態載入 physics.py 失敗: {exc}"]
+
+    # Static guard against calling eng_to_raw() for REAL/LREAL engineering-unit signals
+    try:
+        wmap_check = scene.default_wiring_map()
+        real_guard_errs = _check_stage2_real_eng_mismatch(physics_code, wmap_check)
+        if real_guard_errs:
+            return {}, real_guard_errs
+    except Exception:
+        pass
 
     runner: SimulationRunner | None = None
     samples: dict[str, Any] = {}
@@ -481,6 +532,21 @@ def _verify_stage2(
                 if step_idx in (60, 200, 400, 600):
                     samples[f"t{step_idx}_custom"] = custom_now
                     samples[f"t{step_idx}_state"] = cur_state
+                # Runtime REAL engineering-unit sanity check (catch accidental 0..27648 raw output on REAL tags)
+                if step_idx == 10 or step_idx == 200:
+                    for tag_name, tel in (st.plc.analog_telemetry or {}).items():
+                        if tel.get("data_type") in ("REAL", "LREAL") and tel.get("eng_max") is not None:
+                            raw_eng_val = st.plc.inputs.get(tag_name)
+                            if isinstance(raw_eng_val, (int, float)) and not isinstance(raw_eng_val, bool):
+                                span_cap = max(abs(float(tel.get("eng_min") or 0.0)), abs(float(tel["eng_max"])), 1.0)
+                                if abs(float(raw_eng_val)) > max(1000.0, span_cap * 20.0):
+                                    errors.append(
+                                        f"Stage 2 REAL 工程量防線攔截：`{tag_name}` 為 `REAL` 工程量（預期約 {tel.get('eng_min')}..{tel.get('eng_max')} {tel.get('eng_unit', '')}），"
+                                        f"但 physics.py 實際輸出 `{raw_eng_val}`（疑似誤用 eng_to_raw 回傳 0..27648 原始碼）。請直接回傳工程物理量 float！"
+                                    )
+                                    break
+                    if errors:
+                        break
                 if st.sim.plc_error:
                     errors.append(f"PLC 執行期錯誤 (tick {step_idx}): {st.sim.plc_error}")
                     break
@@ -1054,12 +1120,24 @@ def generate_custom_production_line(
             f"=== wiring_map.json ===\n{json.dumps(wiring_map.model_dump(), ensure_ascii=False, indent=2)}\n\n"
             f"=== program.st ===\n{st_code}\n"
         )
-        if parsed_rack and parsed_rack.analog_by_addr:
+        int_analog_entries = [e for e in wiring_map.entries if e.data_type in ("INT", "WORD", "DINT", "UINT")]
+        real_analog_entries = [e for e in wiring_map.entries if e.data_type in ("REAL", "LREAL")]
+        if real_analog_entries:
             stage2_prompt += (
-                "\n=== PLC_ST_Auto S7-1200 真實類比通道換算規則 ===\n"
-                "此專案匯入自 PLC_ST_Auto 的 rack.json，類比點位 (INT) 必須輸出 S7-1200 原始整數值 (0..27648)！\n"
-                "你可以直接呼叫基類內建方法：\n"
-                "- `self.eng_to_raw('%IW64', eng=temp_c, eng_min=0.0, eng_max=100.0)` -> 自動依 rack.json 量程換算成 0..27648 INT（若未設 scale 會依 eng_min/eng_max 線性換算）\n"
+                "\n=== REAL 工程物理量點位規則（嚴禁 eng_to_raw） ===\n"
+                "以下類比點位在 wiring_map 宣告為 `REAL`/`LREAL`，ST 程式直接以工程物理量（如 °C、bar、A）比較，"
+                "**絕對禁止**呼叫 `self.eng_to_raw(...)`，請於 `read_plant_sensors()` 直接回傳 float 工程值：\n"
+                + "\n".join(f"- {e.plc_tag} ({e.plant_signal}, {e.address}): {e.description}" for e in real_analog_entries)
+                + "\n"
+            )
+        if parsed_rack and parsed_rack.analog_by_addr and int_analog_entries:
+            stage2_prompt += (
+                "\n=== PLC_ST_Auto S7-1200 INT 類比通道換算規則 ===\n"
+                "以下類比點位在 wiring_map 為 `INT`，必須輸出 S7-1200 原始整數值 (0..27648)！\n"
+                "請針對以下 INT 點位呼叫基類方法：\n"
+                + "\n".join(f"- {e.plc_tag} ({e.plant_signal}, {e.address}): {e.description}" for e in int_analog_entries)
+                + "\n"
+                "- `self.eng_to_raw('%IW64', eng=temp_c, eng_min=0.0, eng_max=100.0)` -> 自動依 rack.json 量程換算成 0..27648 INT\n"
                 "- `self.eng_to_raw('%IW64', special='overflow')` -> 回傳 32767 (上溢故障)\n"
                 "- `self.eng_to_raw('%IW80', special='underflow')` -> 回傳 -32768 (下溢/斷線故障)\n"
                 "- `self.raw_to_eng('%QW64', raw_speed, eng_min=0.0, eng_max=100.0)` -> 將 PLC 輸出的 AQ 原始值換回工程單位\n"
