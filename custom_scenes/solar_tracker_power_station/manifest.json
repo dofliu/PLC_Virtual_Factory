@@ -1,0 +1,355 @@
+{
+  "scene_name": "CELL-AI · 太陽能雙軸追日發電與防風收折站",
+  "description": "戶外雙軸太陽能追日陣列依日照與風速條件進行追日發電、夜間歸位與防風收折保護。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1214C DC/DC/DC"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "插槽 2 · SM 1222 DQ16"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "插槽 3 · SM 1231 AI4"
+    },
+    {
+      "slot": 4,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "插槽 4 · SM 1231 AI4"
+    }
+  ],
+  "faults": [
+    {
+      "id": "inverter_fault",
+      "label": "逆變器故障",
+      "description": "併網逆變器異常、過壓或過流，I_InverterFaultOk 斷開，警報碼 2。",
+      "category": "electrical"
+    },
+    {
+      "id": "east_limit_trip",
+      "label": "方位東向極限觸發",
+      "description": "東向旋轉極限保護動作，禁止方位正向續轉。",
+      "category": "mechanical"
+    },
+    {
+      "id": "west_limit_trip",
+      "label": "方位西向極限觸發",
+      "description": "西向旋轉極限保護動作，禁止方位反向續轉。",
+      "category": "mechanical"
+    },
+    {
+      "id": "tilt_max_limit_trip",
+      "label": "仰角上限觸發",
+      "description": "仰角上限保護動作，禁止繼續上仰。",
+      "category": "mechanical"
+    },
+    {
+      "id": "stow_timeout",
+      "label": "防風收折逾時",
+      "description": "WIND_STOW 狀態下未於設定時間內完成收折到位，警報碼 10。",
+      "category": "mechanical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "PRECHECK (預檢)",
+    "20": "TRACKING (追日發電)",
+    "30": "WIND_STOW (防風收折)",
+    "40": "NIGHT_PARK (夜間歸位)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "逆變器故障 / 併網異常",
+    "10": "防風收折逾時",
+    "1001": "TBD：請確認追日啟動日照閾值 (W/m²)，ST 目前為 150",
+    "1002": "TBD：請確認追日停止日照閾值 (W/m²)，ST 目前為 80",
+    "1003": "TBD：請確認防風收折觸發風速 (m/s)，ST 目前為 18",
+    "1004": "TBD：請確認防風恢復延時 (s)，ST 目前為 6",
+    "1005": "TBD：請確認預檢延時 (s)，ST 目前為 3",
+    "1006": "TBD：請確認收折逾時時間 (s)，ST 目前為 12"
+  },
+  "hud_metrics": [
+    {
+      "label": "發電功率",
+      "key": "estimated_power_kw",
+      "source": "custom",
+      "unit": "kW",
+      "sub": "依日照估算"
+    },
+    {
+      "label": "追日循環數",
+      "key": "C_CycleCount",
+      "source": "plc",
+      "unit": "cycle",
+      "sub": "夜間累計"
+    },
+    {
+      "label": "日照強度",
+      "key": "AI_SolarIrradianceWm2",
+      "source": "plc",
+      "unit": "W/m²",
+      "sub": "日照計回饋"
+    },
+    {
+      "label": "風速",
+      "key": "AI_WindSpeedMs",
+      "source": "plc",
+      "unit": "m/s",
+      "sub": "風杯式氣象站"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "simulate_sunrise",
+      "label": "+ 模擬日照升高",
+      "style": "metal"
+    },
+    {
+      "action": "trigger_wind_stow",
+      "label": "觸發防風收折",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "solar_tracker_array",
+      "label": "雙軸追日光電板陣列",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        0.6,
+        0.0
+      ],
+      "highlightRadius": 1.2,
+      "tags": [
+        "Q_AzimuthFwd",
+        "Q_AzimuthRev",
+        "Q_TiltUp",
+        "Q_TiltDown",
+        "AI_AzimuthDeg",
+        "AI_ElevationDeg",
+        "I_EastLimitOk",
+        "I_WestLimitOk",
+        "I_TiltMaxLimitOk",
+        "I_StowHomeLS"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.0",
+        "DQ.1",
+        "DQ.2",
+        "DQ.3",
+        "DI.6",
+        "DI.7",
+        "DI.8",
+        "DI.9"
+      ],
+      "description": "方位與仰角雙軸追日機構，支援追日、夜間歸位與防風水平收折。"
+    },
+    {
+      "id": "weather_mast",
+      "label": "風速與日照氣象桿",
+      "category": "sensor",
+      "worldAnchor": [
+        2.2,
+        0.2,
+        -0.8
+      ],
+      "highlightRadius": 0.45,
+      "tags": [
+        "AI_WindSpeedMs",
+        "AI_SolarIrradianceWm2"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [],
+      "description": "量測風速與日照強度，提供追日與防風判斷依據。"
+    },
+    {
+      "id": "grid_inverter_skid",
+      "label": "併網逆變器與升壓設備",
+      "category": "actuator",
+      "worldAnchor": [
+        2.6,
+        0.15,
+        1.2
+      ],
+      "highlightRadius": 0.55,
+      "tags": [
+        "Q_InverterEnable",
+        "I_InverterFaultOk"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.4",
+        "DI.5"
+      ],
+      "description": "追日發電時啟用併網逆變器，故障時立即切離。"
+    },
+    {
+      "id": "control_panel_cabinet",
+      "label": "Rittal 電控櫃與操作面板",
+      "category": "actuator",
+      "worldAnchor": [
+        3.1,
+        0.15,
+        0.2
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "I_StartPB",
+        "I_StopOk",
+        "I_ResetPB",
+        "I_EStopOk",
+        "I_StowReqPB"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.0",
+        "DI.1",
+        "DI.2",
+        "DI.3",
+        "DI.4"
+      ],
+      "description": "提供啟動、停止、復歸、急停與手動防風收折請求操作。"
+    },
+    {
+      "id": "tower_light_stack",
+      "label": "三色燈與蜂鳴器",
+      "category": "actuator",
+      "worldAnchor": [
+        3.4,
+        1.2,
+        0.2
+      ],
+      "highlightRadius": 0.3,
+      "tags": [
+        "Q_TowerGreen",
+        "Q_TowerYellow",
+        "Q_TowerRed",
+        "Q_Buzzer"
+      ],
+      "internals": [
+        "state"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DQ.5",
+        "DQ.6",
+        "DQ.7",
+        "DQ.8"
+      ],
+      "description": "顯示待機、預檢、追日、防風收折與警報聲光狀態。"
+    }
+  ],
+  "scene_id": "solar_tracker_power_station",
+  "rack_config": {
+    "name": "SolarTrackerPowerStation 控制系統建議機架(E15 規劃,待確認)",
+    "cpu": "CPU 1214C DC/DC/DC",
+    "slots": {
+      "2": {
+        "model": "SM 1222 DQ16"
+      },
+      "3": {
+        "model": "SM 1231 AI4",
+        "analog": {
+          "AI.0": {
+            "range": "4-20mA",
+            "note": "日照強度",
+            "scale": [
+              0,
+              1200
+            ],
+            "unit": "W/m²"
+          },
+          "AI.1": {
+            "range": "4-20mA",
+            "note": "風速感測",
+            "scale": [
+              0,
+              35
+            ],
+            "unit": "m/s"
+          },
+          "AI.2": {
+            "range": "4-20mA",
+            "note": "方位角回饋",
+            "scale": [
+              -90,
+              90
+            ],
+            "unit": "deg"
+          },
+          "AI.3": {
+            "range": "4-20mA",
+            "note": "仰角回饋",
+            "scale": [
+              0,
+              85
+            ],
+            "unit": "deg"
+          }
+        }
+      },
+      "4": {
+        "model": "SM 1231 AI4",
+        "analog": {
+          "AI.0": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          },
+          "AI.1": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          },
+          "AI.2": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          },
+          "AI.3": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          }
+        }
+      }
+    },
+    "io_summary": {
+      "DI": 10,
+      "DQ": 9,
+      "AI": 4,
+      "AQ": 0
+    },
+    "io_with_spare": {
+      "DI": 12,
+      "DQ": 11,
+      "AI": 5,
+      "AQ": 0
+    }
+  },
+  "scale_mode": "cell",
+  "created_by": "openai:gpt-5.4",
+  "recommended_time_scale": 2,
+  "estimated_cycle_s": 9.0
+}

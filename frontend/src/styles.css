@@ -4108,6 +4108,95 @@ html, body, #root {
   cursor: crosshair;
 }
 
+.wf-measure-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--chrome-border);
+  font-size: 11px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.wf-m-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.wf-m-title {
+  font-weight: 700;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+}
+
+.wf-cur-pill {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wf-cur-pill.cur-a {
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+.wf-cur-pill.cur-a.active {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+.wf-cur-pill.cur-b {
+  color: #6d28d9;
+  border-color: #c4b5fd;
+}
+
+.wf-cur-pill.cur-b.active {
+  background: #7c3aed;
+  border-color: #7c3aed;
+  color: #ffffff;
+}
+
+.wf-m-stat {
+  font-size: 10.5px;
+  color: #334155;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.wf-m-select {
+  height: 21px;
+  padding: 0 6px;
+  border: 1px solid var(--chrome-border-strong);
+  border-radius: 4px;
+  background: #ffffff;
+  font-size: 10.5px;
+  color: #1e293b;
+  max-width: 165px;
+}
+
+.wf-edge-note {
+  font-size: 10px;
+  color: #0f5ea8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
 /* Scenario step waveform preview */
 .sc-wf-grid {
   display: flex;

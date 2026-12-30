@@ -1,0 +1,236 @@
+{
+  "scene_id": "solar_tracker_power_station",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕安全迴路，按下時訊號為 FALSE"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停安全迴路，動作時訊號為 FALSE"
+    },
+    {
+      "plc_tag": "I_StowReqPB",
+      "plant_signal": "panel.stow_req_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "手動防風收折請求按鈕"
+    },
+    {
+      "plc_tag": "I_InverterFaultOk",
+      "plant_signal": "fault.inverter_fault",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.5",
+      "contact": "NC",
+      "invert": true,
+      "description": "逆變器故障保護回饋，正常閉合、故障斷開"
+    },
+    {
+      "plc_tag": "I_EastLimitOk",
+      "plant_signal": "fault.east_limit_trip",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.6",
+      "contact": "NC",
+      "invert": true,
+      "description": "方位角東向極限保護，觸發時斷開"
+    },
+    {
+      "plc_tag": "I_WestLimitOk",
+      "plant_signal": "fault.west_limit_trip",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.7",
+      "contact": "NC",
+      "invert": true,
+      "description": "方位角西向極限保護，觸發時斷開"
+    },
+    {
+      "plc_tag": "I_TiltMaxLimitOk",
+      "plant_signal": "fault.tilt_max_limit_trip",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.0",
+      "contact": "NC",
+      "invert": true,
+      "description": "仰角上限極限保護，觸發時斷開"
+    },
+    {
+      "plc_tag": "I_StowHomeLS",
+      "plant_signal": "sensor.stow_home_ls",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "水平防風收折到位近接開關"
+    },
+    {
+      "plc_tag": "AI_SolarIrradianceWm2",
+      "plant_signal": "sensor.solar_irradiance_wm2",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW112",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "日照強度 0..1200 W/m²"
+    },
+    {
+      "plc_tag": "AI_WindSpeedMs",
+      "plant_signal": "sensor.wind_speed_ms",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW114",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "風速 0..35 m/s"
+    },
+    {
+      "plc_tag": "AI_AzimuthDeg",
+      "plant_signal": "sensor.azimuth_deg",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW116",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "方位角回饋 -90..90 deg"
+    },
+    {
+      "plc_tag": "AI_ElevationDeg",
+      "plant_signal": "sensor.elevation_deg",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW118",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "仰角回饋 0..85 deg"
+    },
+    {
+      "plc_tag": "Q_AzimuthFwd",
+      "plant_signal": "actuator.azimuth_fwd",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "方位角正向轉動接觸器"
+    },
+    {
+      "plc_tag": "Q_AzimuthRev",
+      "plant_signal": "actuator.azimuth_rev",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "方位角反向轉動接觸器"
+    },
+    {
+      "plc_tag": "Q_TiltUp",
+      "plant_signal": "actuator.tilt_up",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "仰角升起接觸器"
+    },
+    {
+      "plc_tag": "Q_TiltDown",
+      "plant_signal": "actuator.tilt_down",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "仰角收平接觸器"
+    },
+    {
+      "plc_tag": "Q_InverterEnable",
+      "plant_signal": "actuator.inverter_enable",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "併網逆變器致能"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈紅燈"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "蜂鳴器"
+    }
+  ]
+}

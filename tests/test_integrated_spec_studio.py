@@ -29,7 +29,7 @@ def test_vendored_core_is_active_and_has_sync_meta() -> None:
     meta = get_plc_st_auto_sync_meta()
     assert meta.get("upstream_repo") == "dofliu/PLC_ST_Auto"
     assert len(str(meta.get("upstream_short_commit") or "")) >= 7
-    assert meta.get("upstream_short_commit") == "99f35a1"
+    assert meta.get("upstream_short_commit") == "53f08ca"
     assert meta.get("source_mode") == "vendored"
 
 
@@ -634,5 +634,120 @@ def test_panel_override_guard_and_time_scale_blink_exclusion() -> None:
             assert "IDLE" in st_stop.plc.state_label
         finally:
             runner.close()
+
+
+def test_synced_53f08ca_qa2_qa3_feedback_and_diagnostics() -> None:
+    from virtual_factory.spec_studio.spec_service import check_st_against_spec
+
+    app = create_app(scene_id="conveyor_sorting", auto_start=False)
+    with TestClient(app) as client:
+        # 1. QA3 bit-overlap safety warning carries feedback=True through /api/st/check
+        overlap_st = (
+            "PROGRAM BitOverlap\n"
+            "VAR_INPUT\n"
+            "  Level AT %ID0 : REAL;\n"
+            "  StartPB AT %IX0.0 : BOOL;\n"
+            "END_VAR\n"
+            "VAR_OUTPUT\n"
+            "  Pump : BOOL;\n"
+            "END_VAR\n"
+            "IF StartPB AND (Level < 5.0) THEN\n  Pump := TRUE;\nEND_IF;\n"
+            "END_PROGRAM\n"
+        )
+        r_ov = client.post("/api/st/check", json={"code": overlap_st, "profile": "siemens-s7-1200"})
+        assert r_ov.status_code == 200
+        issues = r_ov.json()["issues"]
+        assert any(i.get("feedback") is True and "safety:" in i["msg"] for i in issues), issues
+
+        # 2. QA3 actionable unknown_func replacement & enum FB output mapping warning (7639937 regression fix)
+        enum_fb_st = (
+            "TYPE E_Mode : (IDLE := 0, RUN := 1); END_TYPE\n"
+            "FUNCTION_BLOCK FB_Worker\n"
+            "VAR_INPUT En : BOOL; END_VAR\n"
+            "VAR_OUTPUT St : E_Mode; END_VAR\n"
+            "IF En THEN St := E_Mode#RUN; ELSE St := E_Mode#IDLE; END_IF;\n"
+            "END_FUNCTION_BLOCK\n"
+            "PROGRAM MainEnum\n"
+            "VAR\n"
+            "  w : FB_Worker;\n"
+            "  n : INT;\n"
+            "  bad : INT;\n"
+            "END_VAR\n"
+            "w(En := TRUE, St => n);\n"
+            "bad := INT_TO_INT(n);\n"
+            "END_PROGRAM\n"
+        )
+        r_enum = client.post("/api/st/check", json={"code": enum_fb_st, "profile": "iec"})
+        assert r_enum.status_code == 200
+        enum_issues = r_enum.json()["issues"]
+        assert any("CASE" in i["msg"] and i["severity"] == "warning" for i in enum_issues), enum_issues
+        assert any("INT_TO_INT" in i["msg"] and "already INT" in i["msg"] for i in enum_issues), enum_issues
+
+    # 3. check_st_against_spec exposes feedback_count & feedback flag on issues
+    spec = {
+        "spec_version": 1,
+        "project": "BitOverlap",
+        "units": [
+            {
+                "name": "BitOverlap",
+                "io": [
+                    {"name": "Level", "type": "REAL", "direction": "IN"},
+                    {"name": "StartPB", "type": "BOOL", "direction": "IN"},
+                    {"name": "Pump", "type": "BOOL", "direction": "OUT"},
+                ],
+                "setpoints": [],
+                "timeouts": [],
+                "sequences": [],
+                "interlocks": [],
+                "safety_functions": [],
+                "open_questions": [],
+            }
+        ],
+    }
+    chk = check_st_against_spec(spec, overlap_st, profile="siemens-s7-1200")
+    assert chk["feedback_count"] >= 1
+    assert any(i.get("feedback") is True for i in chk["issues"])
+
+
+def test_multi_sensor_single_line_analog_scale_extraction() -> None:
+    from virtual_factory.spec_studio.spec_service import validate_spec
+
+    spec = {
+        "spec_version": 1,
+        "project": "SolarScaleCheck",
+        "requirement": (
+            "日照強度 AI_SolarIrradianceWm2 (0..1200 W/m²)、"
+            "風速感測 AI_WindSpeedMs (0..35 m/s)、"
+            "方位角回饋 AI_AzimuthDeg (-90..90 deg)、"
+            "仰角回饋 AI_ElevationDeg (0..85 deg)。"
+        ),
+        "units": [
+            {
+                "name": "Solar",
+                "io": [
+                    {"name": "I_StartPB", "type": "BOOL", "direction": "IN", "contact": "NO", "source": "user"},
+                    {"name": "AI_SolarIrradianceWm2", "type": "REAL", "direction": "IN", "comment": "日照強度"},
+                    {"name": "AI_WindSpeedMs", "type": "REAL", "direction": "IN", "comment": "風速感測"},
+                    {"name": "AI_AzimuthDeg", "type": "REAL", "direction": "IN", "comment": "方位角回饋"},
+                    {"name": "AI_ElevationDeg", "type": "REAL", "direction": "IN", "comment": "仰角回饋"},
+                    {"name": "Q_Run", "type": "BOOL", "direction": "OUT"},
+                ],
+                "setpoints": [],
+                "timeouts": [],
+                "sequences": [],
+                "interlocks": [],
+                "safety_functions": [],
+                "open_questions": [],
+            }
+        ],
+    }
+    res = validate_spec(spec)
+    scales = res["analog_scales"]
+    assert scales["%IW96"]["eng_min"] == 0 and scales["%IW96"]["eng_max"] == 1200 and scales["%IW96"]["unit"] == "W/m²"
+    assert scales["%IW98"]["eng_min"] == 0 and scales["%IW98"]["eng_max"] == 35 and scales["%IW98"]["unit"] == "m/s"
+    assert scales["%IW100"]["eng_min"] == -90 and scales["%IW100"]["eng_max"] == 90 and scales["%IW100"]["unit"] == "deg"
+    assert scales["%IW102"]["eng_min"] == 0 and scales["%IW102"]["eng_max"] == 85 and scales["%IW102"]["unit"] == "deg"
+
+
 
 

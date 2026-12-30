@@ -1,10 +1,10 @@
 {
   "upstream_repo": "dofliu/PLC_ST_Auto",
-  "upstream_commit": "99f35a1845e8757a3cbe76b56fb4772fb3320ca3",
-  "upstream_short_commit": "99f35a1",
-  "upstream_subject": "QA1: warn about BOOLs that are always FALSE and branches that never run (#129)",
-  "upstream_date": "2026-12-28T21:04:06Z",
-  "synced_at": "2026-12-29T05:44:50.379758+00:00",
+  "upstream_commit": "53f08cac2b127e368f9a918612a79fe71f6e8030",
+  "upstream_short_commit": "53f08ca",
+  "upstream_subject": "UI tests: clear the previous tag export result before exporting again (#131)",
+  "upstream_date": "2026-12-29T07:52:24Z",
+  "synced_at": "2026-12-30T19:00:42.528110+00:00",
   "file_count": 305,
-  "total_bytes": 2570968
+  "total_bytes": 2583662
 }

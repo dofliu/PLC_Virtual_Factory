@@ -1,0 +1,83 @@
+{
+  "name": "SolarTrackerPowerStation 控制系統建議機架(E15 規劃,待確認)",
+  "cpu": "CPU 1214C DC/DC/DC",
+  "slots": {
+    "2": {
+      "model": "SM 1222 DQ16"
+    },
+    "3": {
+      "model": "SM 1231 AI4",
+      "analog": {
+        "AI.0": {
+          "range": "4-20mA",
+          "note": "日照強度",
+          "scale": [
+            0,
+            1200
+          ],
+          "unit": "W/m²"
+        },
+        "AI.1": {
+          "range": "4-20mA",
+          "note": "風速感測",
+          "scale": [
+            0,
+            35
+          ],
+          "unit": "m/s"
+        },
+        "AI.2": {
+          "range": "4-20mA",
+          "note": "方位角回饋",
+          "scale": [
+            -90,
+            90
+          ],
+          "unit": "deg"
+        },
+        "AI.3": {
+          "range": "4-20mA",
+          "note": "仰角回饋",
+          "scale": [
+            0,
+            85
+          ],
+          "unit": "deg"
+        }
+      }
+    },
+    "4": {
+      "model": "SM 1231 AI4",
+      "analog": {
+        "AI.0": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        },
+        "AI.1": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        },
+        "AI.2": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        },
+        "AI.3": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        }
+      }
+    }
+  },
+  "io_summary": {
+    "DI": 10,
+    "DQ": 9,
+    "AI": 4,
+    "AQ": 0
+  },
+  "io_with_spare": {
+    "DI": 12,
+    "DQ": 11,
+    "AI": 5,
+    "AQ": 0
+  }
+}

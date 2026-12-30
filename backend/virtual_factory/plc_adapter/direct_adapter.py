@@ -54,6 +54,7 @@ class DirectPLCAdapter(BasePLCAdapter):
                 severity=str(getattr(item, "severity", "error")),
                 line=int(getattr(item, "line", 0) or 0),
                 msg=str(getattr(item, "msg", "")),
+                feedback=bool(getattr(item, "feedback", False)),
             )
             for item in issues
         ]

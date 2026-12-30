@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SceneState } from '../types/sceneState';
 import { findDeviceByTag } from '../config/deviceBindings';
+import {
+  computeCursorMeasurement,
+  EdgeMode,
+  findEdgeTimestamp,
+  findNearestSample,
+} from '../utils/waveformMeasure';
 
 export interface WaveformSample {
   t_s: number;
@@ -106,6 +112,12 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [hoverX, setHoverX] = useState<number | null>(null);
+  const [cursorA, setCursorA] = useState<number | null>(null);
+  const [cursorB, setCursorB] = useState<number | null>(null);
+  const [activeCursor, setActiveCursor] = useState<'A' | 'B'>('A');
+  const [measureChan, setMeasureChan] = useState<string>('');
+  const [edgeMode, setEdgeMode] = useState<EdgeMode>('any');
+  const [edgeNote, setEdgeNote] = useState<string>('');
   const [canvasW, setCanvasW] = useState(800);
 
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
@@ -119,12 +131,17 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
     }
   }, [pinned]);
 
-  // Reset per-scene hidden map & frozen view on scene switch
+  // Reset per-scene hidden map, cursors & frozen view on scene switch
   useEffect(() => {
     setFrozen(false);
     setFrozenSamples([]);
     setHoverIdx(null);
     setHoverX(null);
+    setCursorA(null);
+    setCursorB(null);
+    setActiveCursor('A');
+    setMeasureChan('');
+    setEdgeNote('');
     setHidden({});
   }, [state?.scene_id]);
 
@@ -233,6 +250,47 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
     });
     return { rows, totalH: Math.max(120, y + 6) };
   }, [visibleChannels]);
+
+  const activeMeasureChannel = useMemo<ChannelMeta | null>(() => {
+    if (measureChan) {
+      const m = allChannels.find((c) => c.name === measureChan);
+      if (m) return m;
+    }
+    if (selectedTag) {
+      const s = allChannels.find((c) => c.name.toLowerCase() === selectedTag.toLowerCase());
+      if (s) return s;
+    }
+    return (
+      visibleChannels.find((c) => c.kind === 'num') ||
+      visibleChannels.find((c) => c.kind === 'enum') ||
+      visibleChannels[0] ||
+      allChannels[0] ||
+      null
+    );
+  }, [measureChan, selectedTag, visibleChannels, allChannels]);
+
+  const measurement = useMemo(
+    () =>
+      computeCursorMeasurement(
+        activeData,
+        activeMeasureChannel?.name ?? null,
+        activeMeasureChannel?.kind ?? null,
+        cursorA,
+        cursorB,
+      ),
+    [activeData, sampleVersion, frozen, activeMeasureChannel, cursorA, cursorB],
+  );
+
+  const unitMapForUi = useMemo(() => {
+    const m: Record<string, string> = { HIL_RTT_ms: 'ms' };
+    for (const [k, entry] of Object.entries(state?.plc.analog_telemetry || {})) {
+      if (entry?.eng_unit) m[k] = entry.eng_unit;
+    }
+    for (const hm of state?.custom_meta?.hud_metrics || []) {
+      if (hm?.key && hm?.unit && !m[hm.key]) m[hm.key] = hm.unit;
+    }
+    return m;
+  }, [state?.plc.analog_telemetry, state?.custom_meta?.hud_metrics]);
 
   // Draw waveform canvas at devicePixelRatio
   useEffect(() => {
@@ -536,6 +594,49 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
     ctx.lineTo(LABEL_COL_W - 0.5, H);
     ctx.stroke();
 
+    // Dual Measurement Cursors A & B + Δt shaded span
+    if (n > 0) {
+      const drawLockedCursor = (tVal: number | null, tag: 'A' | 'B', color: string) => {
+        if (tVal === null) return null;
+        const cxRaw = toX(tVal);
+        if (cxRaw < plotX - 1 || cxRaw > plotX + plotW + 1) return null;
+        const cx = Math.round(Math.max(plotX, Math.min(plotX + plotW, cxRaw))) + 0.5;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx, RULER_H);
+        ctx.lineTo(cx, H);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const pill = `${tag} ${tVal.toFixed(2)}s`;
+        ctx.font = '700 9.5px "JetBrains Mono", Consolas, monospace';
+        const pw = ctx.measureText(pill).width + 8;
+        const bx = Math.min(W - pw - 2, Math.max(plotX, cx - pw / 2));
+        ctx.fillStyle = color;
+        ctx.fillRect(bx, 3, pw, RULER_H - 6);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(pill, bx + pw / 2, RULER_H / 2);
+        ctx.textAlign = 'left';
+        return cx;
+      };
+
+      if (cursorA !== null && cursorB !== null) {
+        const xA = Math.max(plotX, Math.min(plotX + plotW, toX(cursorA)));
+        const xB = Math.max(plotX, Math.min(plotX + plotW, toX(cursorB)));
+        const leftX = Math.min(xA, xB);
+        const spanW = Math.abs(xB - xA);
+        if (spanW >= 1) {
+          ctx.fillStyle = 'rgba(124, 58, 237, 0.08)';
+          ctx.fillRect(leftX, RULER_H, spanW, H - RULER_H);
+        }
+      }
+      drawLockedCursor(cursorA, 'A', '#d97706');
+      drawLockedCursor(cursorB, 'B', '#7c3aed');
+    }
+
     // Hover vertical scrub cursor
     if (hoverX !== null && hoverX >= plotX && hoverX <= plotX + plotW && cursorSample) {
       const cx = Math.round(hoverX) + 0.5;
@@ -560,7 +661,7 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
       ctx.fillText(tagTxt, bx + tw / 2, RULER_H / 2);
       ctx.textAlign = 'left';
     }
-  }, [windowedSamples, laneOffsets, canvasW, hoverX, hoverIdx, pinSet, selectedTag, windowSec, sampleVersion, state?.plc.analog_telemetry, state?.custom_meta?.hud_metrics]);
+  }, [windowedSamples, laneOffsets, canvasW, hoverX, hoverIdx, cursorA, cursorB, pinSet, selectedTag, windowSec, sampleVersion, state?.plc.analog_telemetry, state?.custom_meta?.hud_metrics]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -597,9 +698,36 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    if (y < RULER_H || x > LABEL_COL_W) return;
+    if (x > LABEL_COL_W) {
+      // Plot area click: lock Cursor A or Cursor B
+      const plotX = LABEL_COL_W;
+      const plotW = Math.max(100, canvasW - plotX - 10);
+      if (x >= plotX && x <= plotX + plotW && windowedSamples.length > 0) {
+        const n = windowedSamples.length;
+        const tStart = windowedSamples[0].t_s;
+        const tEnd = Math.max(windowedSamples[n - 1].t_s, tStart + 0.5);
+        const tSpan = windowSec > 0 ? Math.max(windowSec, tEnd - tStart) : tEnd - tStart;
+        const tOrigin = windowSec > 0 ? tEnd - tSpan : tStart;
+        const tClick = tOrigin + ((x - plotX) / plotW) * tSpan;
+        const nearest = findNearestSample(windowedSamples, tClick);
+        if (nearest) {
+          const target: 'A' | 'B' = e.shiftKey ? 'B' : activeCursor;
+          if (target === 'A') {
+            setCursorA(nearest.sample.t_s);
+            if (cursorB === null) setActiveCursor('B');
+          } else {
+            setCursorB(nearest.sample.t_s);
+            setActiveCursor('A');
+          }
+          setEdgeNote('');
+        }
+      }
+      return;
+    }
+    if (y < RULER_H) return;
     const hit = laneOffsets.rows.find((r) => y >= r.y && y < r.y + r.h);
     if (!hit) return;
+    setMeasureChan(hit.ch.name);
     if (x <= 24) {
       // Clicking left edge toggles pin!
       togglePin(hit.ch.name);
@@ -611,6 +739,41 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
     } else {
       togglePin(hit.ch.name);
     }
+  };
+
+  const handleJumpEdge = (direction: -1 | 1) => {
+    const ch = activeMeasureChannel;
+    if (!ch) return;
+    const src = frozen ? frozenSamples : samples;
+    if (src.length < 2) {
+      setEdgeNote('樣本不足');
+      return;
+    }
+    const refT =
+      activeCursor === 'B'
+        ? (cursorB ?? cursorA ?? null)
+        : (cursorA ?? cursorB ?? null);
+    const match = findEdgeTimestamp(src, ch.name, ch.kind, refT, direction, edgeMode);
+    if (!match) {
+      setEdgeNote(`未找到${direction < 0 ? '前' : '後'}續邊緣`);
+      return;
+    }
+    if (!frozen) {
+      setFrozenSamples([...samples]);
+      setFrozen(true);
+    }
+    if (windowSec > 0 && src.length > 0) {
+      const latestT = src[src.length - 1].t_s;
+      if (match.t_s < latestT - windowSec) {
+        setWindowSec(0);
+      }
+    }
+    if (activeCursor === 'B') {
+      setCursorB(match.t_s);
+    } else {
+      setCursorA(match.t_s);
+    }
+    setEdgeNote(`${match.description} @ ${match.t_s.toFixed(2)}s`);
   };
 
   const togglePin = (name: string) => {
@@ -761,6 +924,125 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
         </div>
       )}
 
+      <div className="wf-measure-bar">
+        <div className="wf-m-group">
+          <span className="wf-m-title">量測游標</span>
+          <button
+            type="button"
+            className={`wf-cur-pill cur-a ${activeCursor === 'A' ? 'active' : ''}`}
+            onClick={() => setActiveCursor('A')}
+            title="點擊波形圖設定游標 A 時間位置"
+          >
+            A {measurement.tA !== null ? `${measurement.tA.toFixed(2)}s` : '--'}
+          </button>
+          <button
+            type="button"
+            className={`wf-cur-pill cur-b ${activeCursor === 'B' ? 'active' : ''}`}
+            onClick={() => setActiveCursor('B')}
+            title="點擊波形圖（或 Shift+點擊）設定游標 B 時間位置"
+          >
+            B {measurement.tB !== null ? `${measurement.tB.toFixed(2)}s` : '--'}
+          </button>
+          {(cursorA !== null || cursorB !== null) && (
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => {
+                setCursorA(null);
+                setCursorB(null);
+                setActiveCursor('A');
+                setEdgeNote('');
+              }}
+            >
+              清除 A/B
+            </button>
+          )}
+          <span className="wf-m-stat mono">
+            Δt:{' '}
+            <strong>
+              {measurement.dt !== null ? `${measurement.dt.toFixed(3)}s` : '--'}
+            </strong>
+            {measurement.freqHz !== null && measurement.absDt !== null && measurement.absDt >= 0.01
+              ? ` (${measurement.freqHz.toFixed(2)}Hz)`
+              : ''}
+          </span>
+        </div>
+
+        <div className="wf-m-group">
+          <select
+            className="wf-m-select mono"
+            value={activeMeasureChannel?.name || ''}
+            onChange={(e) => setMeasureChan(e.target.value)}
+            aria-label="量測與邊緣跳轉通道"
+          >
+            {allChannels.map((ch) => (
+              <option key={ch.name} value={ch.name}>
+                {ch.name}
+              </option>
+            ))}
+          </select>
+          {activeMeasureChannel?.kind === 'num' ? (
+            <span className="wf-m-stat mono">
+              yA={typeof measurement.valA === 'number' ? measurement.valA.toFixed(2) : '--'} · yB=
+              {typeof measurement.valB === 'number' ? measurement.valB.toFixed(2) : '--'} ·{' '}
+              <strong>
+                Δy={measurement.dy !== null ? `${measurement.dy >= 0 ? '+' : ''}${measurement.dy.toFixed(2)}` : '--'}
+                {unitMapForUi[activeMeasureChannel.name] ? ` ${unitMapForUi[activeMeasureChannel.name]}` : ''}
+              </strong>
+              {measurement.slopePerSec !== null
+                ? ` (${measurement.slopePerSec >= 0 ? '+' : ''}${measurement.slopePerSec.toFixed(2)}/s)`
+                : ''}
+            </span>
+          ) : activeMeasureChannel?.kind === 'bool' ? (
+            <span className="wf-m-stat mono">
+              A={measurement.valA === null ? '--' : measurement.valA ? '1' : '0'} · B=
+              {measurement.valB === null ? '--' : measurement.valB ? '1' : '0'}
+              {measurement.highDutyPct !== null
+                ? ` · Duty ${measurement.highDutyPct.toFixed(0)}% (↑${measurement.risingCount} ↓${measurement.fallingCount})`
+                : ''}
+            </span>
+          ) : (
+            <span className="wf-m-stat mono">
+              A={measurement.valA !== null ? String(measurement.valA).split(' ')[0] : '--'} · B=
+              {measurement.valB !== null ? String(measurement.valB).split(' ')[0] : '--'}
+              {measurement.dt !== null ? ` · 切換 ${measurement.transitions} 次` : ''}
+            </span>
+          )}
+        </div>
+
+        <div className="wf-m-group">
+          <select
+            className="wf-m-select"
+            value={edgeMode}
+            onChange={(e) => setEdgeMode(e.target.value as EdgeMode)}
+            aria-label="邊緣觸發類型"
+          >
+            <option value="any">邊緣: 全變化</option>
+            <option value="rising">上升緣 ↑</option>
+            <option value="falling">下降緣 ↓</option>
+          </select>
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => handleJumpEdge(-1)}
+            disabled={activeData.length < 2 || !activeMeasureChannel}
+            title="跳轉至上一筆邊緣變化並鎖定游標"
+          >
+            ◀ 上一緣
+          </button>
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => handleJumpEdge(1)}
+            disabled={activeData.length < 2 || !activeMeasureChannel}
+            title="跳轉至下一筆邊緣變化並鎖定游標"
+          >
+            下一緣 ▶
+          </button>
+          {edgeNote && <span className="wf-edge-note mono">{edgeNote}</span>}
+        </div>
+      </div>
+
       <div className="wf-canvas-wrap" ref={scrollWrapRef}>
         {visibleChannels.length === 0 ? (
           <div className="ld-empty">目前沒有符合篩選條件的訊號通道</div>
@@ -774,6 +1056,12 @@ export const WaveformMonitor: React.FC<WaveformMonitorProps> = ({
               setHoverIdx(null);
             }}
             onClick={handleClick}
+            onDoubleClick={() => {
+              setCursorA(null);
+              setCursorB(null);
+              setActiveCursor('A');
+              setEdgeNote('');
+            }}
           />
         )}
       </div>

@@ -16,6 +16,7 @@ class CheckIssue:
     severity: str  # "error" | "warning" | "info"
     line: int
     msg: str
+    feedback: bool = False
 
 
 @dataclass

@@ -369,6 +369,9 @@ def generate_st_from_spec(
     base_prompt = f"{prompt_block}\n\nTarget profile: {profile}\n請產出完整可通過靜態檢查、安全檢查與規格一致性檢查的 ST 程式碼。"
     last_code = ""
     last_check: dict[str, Any] = {"ok": False, "issues": []}
+    best_ok_code = ""
+    best_ok_check: dict[str, Any] | None = None
+    asked_feedback = False
     actual_model = model
     actual_provider = provider
     repairs = 0
@@ -380,10 +383,10 @@ def generate_st_from_spec(
             err_lines = [
                 f"- [{i['severity']} Line {i['line']}] {i['msg']}"
                 for i in last_check.get("issues", [])
-                if i.get("severity") == "error"
+                if i.get("severity") == "error" or i.get("feedback")
             ]
             prompt = (
-                f"{base_prompt}\n\n前一次產出的 ST 檢查失敗，請逐項修正：\n"
+                f"{base_prompt}\n\n前一次產出的 ST 檢查發現以下問題，請逐項修正：\n"
                 + "\n".join(err_lines[:15])
                 + f"\n\n前一次 ST：\n```st\n{last_code}\n```"
             )
@@ -404,7 +407,17 @@ def generate_st_from_spec(
         if last_check["ok"]:
             last_code = apply_spec_header(last_code, spec, unit_name)
             last_check = check_st_against_spec(spec, last_code, unit_name=unit_name, profile=profile)
-            break
+            if last_check["ok"]:
+                best_ok_code = last_code
+                best_ok_check = last_check
+                has_feedback = any(i.get("feedback") for i in last_check.get("issues", []))
+                if not has_feedback or asked_feedback or attempt >= max_repairs:
+                    break
+                asked_feedback = True
+
+    if not last_check.get("ok") and best_ok_check is not None:
+        last_code = best_ok_code
+        last_check = best_ok_check
 
     return {
         "ok": bool(last_check.get("ok")),

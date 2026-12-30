@@ -1085,7 +1085,15 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {
             "ok": not any(i.severity == "error" for i in issues),
-            "issues": [{"severity": i.severity, "line": i.line, "msg": i.msg} for i in issues],
+            "issues": [
+                {
+                    "severity": i.severity,
+                    "line": i.line,
+                    "msg": i.msg,
+                    "feedback": bool(getattr(i, "feedback", False)),
+                }
+                for i in issues
+            ],
         }
 
     @app.post("/api/st/load")

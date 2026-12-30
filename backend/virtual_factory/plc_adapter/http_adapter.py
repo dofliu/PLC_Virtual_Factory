@@ -66,6 +66,7 @@ class HttpPLCAdapter(BasePLCAdapter):
                 severity=str(item.get("severity", "error")),
                 line=int(item.get("line", 0) or 0),
                 msg=str(item.get("msg", "")),
+                feedback=bool(item.get("feedback", False)),
             )
             for item in res.get("issues", [])
         ]

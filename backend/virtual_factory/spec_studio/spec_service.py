@@ -164,12 +164,12 @@ def _count_io(spec: dict[str, Any]) -> dict[str, int]:
 
 
 def _extract_analog_scale(text: str) -> tuple[list[float], str] | None:
-    """Parse engineering range & unit from comments like '-30..30 °C', '0-100 mS/cm', '0-50 A'."""
+    """Parse engineering range & unit from comments like '-30..30 °C', '0-100 mS/cm', '0..1200 W/m²'."""
     if not text:
         return None
     pattern = re.compile(
         r"(-?\d+(?:\.\d+)?)\s*(?:\.\.|…|–|—|~|～|-|to)\s*\+?(-?\d+(?:\.\d+)?)\s*"
-        r"(mS/cm|µS/cm|uS/cm|°C|degC|bar|mbar|kPa|MPa|psi|rpm|RPM|m³/h|L/min|m/s|MW|kW|W|Hz|mA|mV|ppm|pH|%|mm|cm|m|A|V|K)?\b",
+        r"(mS/cm|µS/cm|uS/cm|W/m²|W/m2|m³/h|L/min|m/s|°C|degC|deg|°|bar|mbar|kPa|MPa|psi|rpm|RPM|lux|MW|kW|W|Hz|mA|mV|ppm|pH|%|mm|cm|m|A|V|K)?(?![A-Za-z0-9_/])",
         re.IGNORECASE,
     )
     for m in pattern.finditer(text):
@@ -179,6 +179,8 @@ def _extract_analog_scale(text: str) -> tuple[list[float], str] | None:
         unit = (m.group(3) or "").strip()
         if unit.lower() == "degc":
             unit = "°C"
+        elif unit.lower() == "w/m2":
+            unit = "W/m²"
         # Skip electrical signal-level ranges (e.g. 4-20 mA, 0-20 mA, 0-10 V) in favor of engineering scale
         if unit.lower() in ("ma", "v") and lo in (0.0, 4.0, -10.0) and hi in (10.0, 20.0, 5.0):
             continue
@@ -189,16 +191,28 @@ def _extract_analog_scale(text: str) -> tuple[list[float], str] | None:
 
 
 def _extract_scale_from_requirement(spec: dict[str, Any], tag_name: str) -> tuple[list[float], str] | None:
-    """Fallback: scan spec.requirement lines mentioning `tag_name` for engineering range/unit."""
+    """Fallback: scan spec.requirement near `tag_name` for engineering range/unit without bleeding into sibling tags."""
     req = str(spec.get("requirement") or "")
     if not req or not tag_name:
         return None
     low_tag = tag_name.lower()
     for line in req.splitlines():
-        if low_tag in line.lower():
-            parsed = _extract_analog_scale(line)
-            if parsed:
-                return parsed
+        low_line = line.lower()
+        idx = low_line.find(low_tag)
+        if idx < 0:
+            continue
+        # Search locally after tag_name (up to next delimiter or sibling analog tag) first
+        after = line[idx + len(tag_name) :]
+        seg_after = re.split(r"[、；;。\n]|\b(?:AI|AQ)_[A-Za-z0-9_]+\b", after, maxsplit=1)[0]
+        parsed = _extract_analog_scale(seg_after)
+        if parsed:
+            return parsed
+        # Fallback: local segment immediately before tag_name
+        before = line[:idx]
+        seg_before = re.split(r"[、；;。\n]", before)[-1]
+        parsed = _extract_analog_scale(seg_before)
+        if parsed:
+            return parsed
     return None
 
 
@@ -708,6 +722,7 @@ def check_st_against_spec(
             "line": int(getattr(i, "line", 0) or 0),
             "msg": str(getattr(i, "msg", "")),
             "source": "spec" if str(getattr(i, "msg", "")).startswith("spec:") else "checker",
+            "feedback": bool(getattr(i, "feedback", False)),
         }
         for i in (*syntax_issues, *spec_issues)
     ]
@@ -717,6 +732,7 @@ def check_st_against_spec(
         "ok": len(errors) == 0,
         "error_count": len(errors),
         "warning_count": len(warnings),
+        "feedback_count": sum(1 for i in all_issues if i.get("feedback")),
         "issues": all_issues,
     }
 

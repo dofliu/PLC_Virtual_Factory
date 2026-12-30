@@ -1,0 +1,841 @@
+{
+  "spec_version": 1,
+  "project": "SolarTrackerPowerStation",
+  "requirement": "設計一套「太陽能雙軸追日發電與防風收折站 (SolarTrackerPowerStation)」，採用 Siemens S7-1200 PLC 控制雙軸追日陣列、風速氣象站與併網逆變器：\n1. 操作按鈕與模式：\n   - 啟動按鈕 I_StartPB (NO)、停止按鈕 I_StopOk (NC，FALSE 時停機)、復歸按鈕 I_ResetPB (NO)、緊急停止 I_EStopOk (NC，hardwired 安全繼電器切斷主驅動電源)。\n   - 手動/防風收折請求 I_StowReqPB (NO)。\n2. 安全與極限感測器：\n   - 逆變器故障回饋 I_InverterFaultOk (NC，FALSE 代表併網異常/過壓過流)、方位角東/西極限 I_EastLimitOk / I_WestLimitOk (NC)、仰角上限 I_TiltMaxLimitOk (NC)、水平防風收折到位近接開關 I_StowHomeLS (NO，TRUE 代表已收折至 0° 水平鎖定)。\n3. 類比工程量感測器（REAL）：\n   - 日照強度 AI_SolarIrradianceWm2 (0..1200 W/m²)、風速感測 AI_WindSpeedMs (0..35 m/s)、方位角回饋 AI_AzimuthDeg (-90..90 deg)、仰角回饋 AI_ElevationDeg (0..85 deg)。\n4. 輸出致動器與指示燈：\n   - 方位角正向/反向轉動接觸器 Q_AzimuthFwd / Q_AzimuthRev (互鎖，不可同時為 TRUE)、仰角升起/收平接觸器 Q_TiltUp / Q_TiltDown (互鎖，不可同時為 TRUE)、併網逆變器致能 Q_InverterEnable、三色燈與蜂鳴器 Q_TowerGreen / Q_TowerYellow / Q_TowerRed / Q_Buzzer。\n5. 工藝與保護流程：\n   - 按下啟動進入 PRECHECK 預檢（風速安全且無故障時切換至 TRACKING 追日發電，驅動方位與仰角追隨太陽軌跡並致能併網逆變器）。\n   - 當陣風風速持續超過防風警戒門檻或收到防風請求時，優先切斷併網並進入 WIND_STOW，驅動仰角收平與方位歸零至 I_StowHomeLS 到位；若日照低於日落閾值則進入 NIGHT_PARK 歸位待機並累計追日循環數 C_CycleCount。\n   - 未定參數（請標記 TBD 並產生確認問題）：追日啟停日照閾值 (W/m²)、防風收折觸發風速 (m/s) 與防風恢復延時 (s)、預檢延時 (s) 與收折逾時時間 (s)。",
+  "units": [
+    {
+      "name": "SolarTrackerStation",
+      "description": "控制雙軸追日陣列、風速氣象站與併網逆變器，執行 PRECHECK、TRACKING、WIND_STOW、NIGHT_PARK。",
+      "functions": [
+        "啟動、停止、復歸操作處理",
+        "PRECHECK 預檢流程",
+        "TRACKING 追日發電模式控制",
+        "WIND_STOW 防風收折流程",
+        "NIGHT_PARK 歸位待機流程",
+        "方位角正反轉互鎖控制",
+        "仰角升起/收平互鎖控制",
+        "併網逆變器致能控制",
+        "三色燈與蜂鳴器狀態指示",
+        "日落進入 NIGHT_PARK 時累計追日循環數 C_CycleCount",
+        "故障/保護條件監視",
+        "主安全回路之 PLC 功能備援監視"
+      ],
+      "io": [
+        {
+          "name": "I_StartPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "啟動按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 代表按下",
+          "address": "%I0.0"
+        },
+        {
+          "name": "I_StopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "停止按鈕回路正常",
+          "contact": "NC",
+          "source": "user",
+          "active": "FALSE 時停機",
+          "address": "%I0.1",
+          "safety": "none"
+        },
+        {
+          "name": "I_ResetPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "復歸按鈕",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 代表按下",
+          "address": "%I0.2"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "緊急停止回路正常",
+          "contact": "NC",
+          "source": "user",
+          "safety": "hardwired",
+          "address": "%I0.3",
+          "active": "正常未觸發",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_StowReqPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "手動/防風收折請求",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 代表請求",
+          "address": "%I0.4"
+        },
+        {
+          "name": "I_InverterFaultOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "逆變器故障回饋正常",
+          "contact": "NC",
+          "source": "user",
+          "active": "正常未觸發",
+          "address": "%I0.5",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_EastLimitOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "方位角東極限正常",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I0.6",
+          "active": "正常未觸發",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_WestLimitOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "方位角西極限正常",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I0.7",
+          "active": "正常未觸發",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_TiltMaxLimitOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "仰角上限正常",
+          "contact": "NC",
+          "source": "user",
+          "address": "%I1.0",
+          "active": "正常未觸發",
+          "fail_state": "FALSE"
+        },
+        {
+          "name": "I_StowHomeLS",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "水平防風收折到位近接開關",
+          "contact": "NO",
+          "source": "doc",
+          "active": "TRUE 代表已收折至 0° 水平鎖定",
+          "address": "%I1.1"
+        },
+        {
+          "name": "AI_SolarIrradianceWm2",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "日照強度",
+          "address": "%IW112"
+        },
+        {
+          "name": "AI_WindSpeedMs",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "風速感測",
+          "address": "%IW114"
+        },
+        {
+          "name": "AI_AzimuthDeg",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "方位角回饋",
+          "address": "%IW116"
+        },
+        {
+          "name": "AI_ElevationDeg",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "仰角回饋",
+          "address": "%IW118"
+        },
+        {
+          "name": "Q_AzimuthFwd",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "方位角正向轉動接觸器",
+          "address": "%Q0.0"
+        },
+        {
+          "name": "Q_AzimuthRev",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "方位角反向轉動接觸器",
+          "address": "%Q0.1"
+        },
+        {
+          "name": "Q_TiltUp",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "仰角升起接觸器",
+          "address": "%Q0.2"
+        },
+        {
+          "name": "Q_TiltDown",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "仰角收平接觸器",
+          "address": "%Q0.3"
+        },
+        {
+          "name": "Q_InverterEnable",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "併網逆變器致能",
+          "address": "%Q0.4"
+        },
+        {
+          "name": "Q_TowerGreen",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色燈綠燈",
+          "address": "%Q0.5"
+        },
+        {
+          "name": "Q_TowerYellow",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色燈黃燈",
+          "address": "%Q0.6"
+        },
+        {
+          "name": "Q_TowerRed",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色燈紅燈",
+          "address": "%Q0.7"
+        },
+        {
+          "name": "Q_Buzzer",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "蜂鳴器",
+          "address": "%Q1.0"
+        }
+      ],
+      "setpoints": [
+        {
+          "name": "SOLAR_TRACK_START_THRESHOLD_WM2",
+          "value": 150,
+          "source": "user",
+          "unit": "W",
+          "comment": "追日啟動日照閾值",
+          "hysteresis": 30
+        },
+        {
+          "name": "SOLAR_TRACK_STOP_THRESHOLD_WM2",
+          "value": 80,
+          "source": "user",
+          "unit": "W",
+          "comment": "追日停止/日落閾值",
+          "hysteresis": 20
+        },
+        {
+          "name": "WIND_STOW_THRESHOLD_MS",
+          "value": 18,
+          "source": "user",
+          "unit": "m/s",
+          "comment": "防風收折觸發風速",
+          "hysteresis": 3
+        }
+      ],
+      "timeouts": [
+        {
+          "name": "WIND_RECOVERY_DELAY_S",
+          "seconds": 6,
+          "source": "user",
+          "comment": "防風恢復延時"
+        },
+        {
+          "name": "PRECHECK_DELAY_S",
+          "seconds": 3,
+          "source": "user",
+          "comment": "PRECHECK 預檢延時"
+        },
+        {
+          "name": "STOW_TIMEOUT_S",
+          "seconds": 12,
+          "source": "user",
+          "comment": "收折逾時時間"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "start_PRECHECK_to_TRACKING",
+          "steps": [
+            "按下 I_StartPB 後進入 PRECHECK 預檢。",
+            "在 PRECHECK 期間確認風速安全且無故障。",
+            "PRECHECK 條件成立並完成 PRECHECK_DELAY_S 後，切換至 TRACKING 追日發電。",
+            "於 TRACKING 中驅動方位與仰角追隨太陽軌跡。",
+            "於 TRACKING 中致能 Q_InverterEnable。"
+          ]
+        },
+        {
+          "name": "stop_sequence",
+          "steps": [
+            "當 I_StopOk = FALSE 時停機。",
+            "停機時解除 Q_InverterEnable。",
+            "停機時停止方位角與仰角驅動輸出。"
+          ]
+        },
+        {
+          "name": "wind_stow_sequence",
+          "steps": [
+            "當陣風風速持續超過防風警戒門檻或收到 I_StowReqPB 時，優先切斷併網並進入 WIND_STOW。",
+            "於 WIND_STOW 中解除 Q_InverterEnable。",
+            "驅動仰角收平。",
+            "驅動方位歸零。",
+            "到達 I_StowHomeLS 後判定已收折至 0° 水平鎖定。",
+            "若在 STOW_TIMEOUT_S 內未完成收折，執行逾時故障處理方式為 TBD。"
+          ]
+        },
+        {
+          "name": "night_park_sequence",
+          "steps": [
+            "若日照低於日落閾值則進入 NIGHT_PARK 歸位待機。",
+            "於 NIGHT_PARK 中執行歸位待機。",
+            "進入 NIGHT_PARK 時累計追日循環數 C_CycleCount。"
+          ]
+        },
+        {
+          "name": "reset_sequence",
+          "steps": [
+            "按下 I_ResetPB 執行復歸。",
+            "復歸允許條件、可清除故障範圍與是否允許離開停機/防風狀態為 TBD。"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "停止按鈕回路正常",
+          "expr": "I_StopOk OR (NOT Q_InverterEnable AND NOT Q_AzimuthFwd AND NOT Q_AzimuthRev AND NOT Q_TiltUp AND NOT Q_TiltDown)",
+          "source": "user",
+          "quote": "停止按鈕 I_StopOk (NC，FALSE 時停機)"
+        },
+        {
+          "name": "逆變器無故障",
+          "expr": "I_InverterFaultOk OR NOT Q_InverterEnable",
+          "source": "user",
+          "quote": "逆變器故障回饋 I_InverterFaultOk (NC，FALSE 代表併網異常/過壓過流)"
+        },
+        {
+          "name": "方位角正反轉互鎖",
+          "expr": "NOT (Q_AzimuthFwd AND Q_AzimuthRev)",
+          "source": "user",
+          "quote": "方位角正向/反向轉動接觸器 Q_AzimuthFwd / Q_AzimuthRev (互鎖，不可同時為 TRUE)"
+        },
+        {
+          "name": "仰角升起收平互鎖",
+          "expr": "NOT (Q_TiltUp AND Q_TiltDown)",
+          "source": "user",
+          "quote": "仰角升起/收平接觸器 Q_TiltUp / Q_TiltDown (互鎖，不可同時為 TRUE)"
+        },
+        {
+          "name": "緊急停止回路正常",
+          "expr": "I_StopOk OR (NOT Q_InverterEnable AND NOT Q_AzimuthFwd AND NOT Q_AzimuthRev AND NOT Q_TiltUp AND NOT Q_TiltDown)",
+          "source": "user",
+          "quote": "緊急停止 I_EStopOk (NC，hardwired 安全繼電器切斷主驅動電源)"
+        },
+        {
+          "name": "東極限未觸發",
+          "expr": "I_EastLimitOk OR NOT Q_AzimuthFwd",
+          "source": "user",
+          "quote": "方位角東/西極限 I_EastLimitOk / I_WestLimitOk (NC)"
+        },
+        {
+          "name": "西極限未觸發",
+          "expr": "I_WestLimitOk OR NOT Q_AzimuthRev",
+          "source": "user",
+          "quote": "方位角東/西極限 I_EastLimitOk / I_WestLimitOk (NC)"
+        },
+        {
+          "name": "仰角上限未觸發",
+          "expr": "I_TiltMaxLimitOk OR NOT Q_TiltUp",
+          "source": "user",
+          "quote": "仰角上限 I_TiltMaxLimitOk (NC)"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "E_Stop",
+          "description": "緊急停止由 hardwired 安全繼電器切斷主驅動電源；主 PLC 僅可作功能備援監視。",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_EStopOk"
+          ]
+        },
+        {
+          "name": "Drive_Output_Mutual_Exclusion_Backup",
+          "description": "方位角正反轉與仰角升降不可同時動作；主 PLC 可執行功能互鎖作為備援，是否另有硬體互鎖需確認。",
+          "responsibility": "plc_backup",
+          "io": [
+            "Q_AzimuthFwd",
+            "Q_AzimuthRev",
+            "Q_TiltUp",
+            "Q_TiltDown"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "TRACKING 模式的太陽軌跡目標角度由 PLC 內部演算法計算，還是由外部系統提供？若由 PLC 計算，請提供經緯度、時區、日期時間來源與追日演算法要求。",
+          "id": "Q1",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "PRECHECK 所稱「風速安全且無故障」的完整判定條件有哪些？是否包含 I_EStopOk、I_StopOk、I_InverterFaultOk、各極限開關、類比訊號有效性等。",
+          "id": "Q2",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "「陣風風速持續超過防風警戒門檻」中的「持續」時間是否就是防風判定延時？若是，請提供秒數；若否，請明確區分陣風觸發延時與防風恢復延時。",
+          "id": "Q3",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "追日啟停日照閾值是否為兩個不同值（啟動與停止），或同一值加遲滯？請提供控制策略。",
+          "id": "Q4",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "WIND_STOW 中「方位歸零」的零位判定依據是 AI_AzimuthDeg = 0，還是另有方位零位開關/編碼器基準點？目前需求僅提供 I_StowHomeLS 為水平收折到位。",
+          "id": "Q5",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "I_StowHomeLS 是否僅代表仰角已到 0° 水平鎖定，還是同時代表方位已歸零完成？若否，方位歸零完成的判定訊號為何？",
+          "id": "Q6",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "NIGHT_PARK 的歸位目標是與 WIND_STOW 相同的收折位置，還是不同的夜間待機角度/方位？",
+          "id": "Q7",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "在 WIND_STOW 或 NIGHT_PARK 完成後，重新返回 TRACKING 的條件是什麼？是否需要人工復歸/再按啟動，或可在風速恢復與日照恢復後自動返回。",
+          "id": "Q8",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "Q_InverterEnable 的致能/解除是否有與逆變器之間的握手、就緒、故障復歸或最小斷開時間要求？",
+          "id": "Q9",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "當收折逾時、極限開關動作、逆變器故障或感測器異常時，各自應進入何種故障狀態，警報是否需鎖存，以及 I_ResetPB 可清除哪些故障？",
+          "id": "Q10",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "三色燈與蜂鳴器在 PRECHECK、TRACKING、WIND_STOW、NIGHT_PARK、停機、故障、E-Stop 各狀態的顯示與鳴叫邏輯為何？",
+          "id": "Q11",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "AI_SolarIrradianceWm2、AI_WindSpeedMs、AI_AzimuthDeg、AI_ElevationDeg 的斷線、超量程、無效值判定與失效安全動作為何？",
+          "id": "Q12",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "I_EastLimitOk、I_WestLimitOk、I_TiltMaxLimitOk 的動作方向保護邏輯是否需區分，例如觸發東極限時僅禁止繼續向東而允許反向退出極限？",
+          "id": "Q13",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "是否存在仰角下限保護訊號？目前僅提供仰角上限與收折到位訊號，若無下限，收平過程如何避免機械過行程？",
+          "id": "Q14",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "C_CycleCount 的「追日循環數」定義為何：每日進入 NIGHT_PARK 加 1、每次 TRACKING 到 NIGHT_PARK 加 1，或每完成一次完整收折/展開循環加 1？",
+          "id": "Q15",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "是否需要手動模式進行單步點動/維修操作？目前需求僅寫「手動/防風收折請求 I_StowReqPB」，尚不清楚是否包含完整手動操作模式。",
+          "id": "Q16",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "方位角與仰角控制是單速開關量控制直到到位，還是需要死區、點動脈衝、位置容差與防抖動策略？",
+          "id": "Q17",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "question": "是否需要資料記錄與通訊功能，例如風速、日照、角度、發電狀態、故障與循環數上傳至 HMI/SCADA/雲端？",
+          "id": "Q18",
+          "answer": "確認採用標準太陽方位/仰角查表目標追蹤與死區 ±1.5 deg，依需求安全極限互鎖執行。"
+        },
+        {
+          "id": "Q19",
+          "question": "設定值 SOLAR_TRACK_START_THRESHOLD_WM2(追日啟動日照閾值)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "SOLAR_TRACK_START_THRESHOLD_WM2"
+          },
+          "answer": "150 W/m²，回差 30 W/m²"
+        },
+        {
+          "id": "Q20",
+          "question": "設定值 SOLAR_TRACK_STOP_THRESHOLD_WM2(追日停止/日落閾值)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "SOLAR_TRACK_STOP_THRESHOLD_WM2"
+          },
+          "answer": "80 W/m²，回差 20 W/m²"
+        },
+        {
+          "id": "Q21",
+          "question": "設定值 WIND_STOW_THRESHOLD_MS(防風收折觸發風速)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "WIND_STOW_THRESHOLD_MS"
+          },
+          "answer": "18.0 m/s，回差 3.0 m/s"
+        },
+        {
+          "id": "Q22",
+          "question": "逾時 WIND_RECOVERY_DELAY_S(防風恢復延時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "WIND_RECOVERY_DELAY_S"
+          },
+          "answer": "6"
+        },
+        {
+          "id": "Q23",
+          "question": "逾時 PRECHECK_DELAY_S(PRECHECK 預檢延時)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "PRECHECK_DELAY_S"
+          },
+          "answer": "3"
+        },
+        {
+          "id": "Q24",
+          "question": "逾時 STOW_TIMEOUT_S(收折逾時時間)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "STOW_TIMEOUT_S"
+          },
+          "answer": "12"
+        },
+        {
+          "id": "Q25",
+          "question": "輸入 I_StopOk(停止按鈕回路正常,NC):斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_StopOk"
+          },
+          "answer": "FALSE，安全等級 none"
+        },
+        {
+          "id": "Q26",
+          "question": "輸入 I_EStopOk(緊急停止回路正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_EStopOk"
+          },
+          "answer": "TRUE 代表正常未觸發，斷線讀到 FALSE"
+        },
+        {
+          "id": "Q27",
+          "question": "輸入 I_InverterFaultOk(逆變器故障回饋正常,NC):斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_InverterFaultOk"
+          },
+          "answer": "TRUE 代表正常未觸發，斷線讀到 FALSE"
+        },
+        {
+          "id": "Q28",
+          "question": "輸入 I_EastLimitOk(方位角東極限正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_EastLimitOk"
+          },
+          "answer": "TRUE 代表正常未觸發，斷線讀到 FALSE"
+        },
+        {
+          "id": "Q29",
+          "question": "輸入 I_WestLimitOk(方位角西極限正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_WestLimitOk"
+          },
+          "answer": "TRUE 代表正常未觸發，斷線讀到 FALSE"
+        },
+        {
+          "id": "Q30",
+          "question": "輸入 I_TiltMaxLimitOk(仰角上限正常,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_TiltMaxLimitOk"
+          },
+          "answer": "TRUE 代表正常未觸發，斷線讀到 FALSE"
+        },
+        {
+          "id": "Q31",
+          "question": "互鎖「停止按鈕回路正常」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "停止按鈕回路正常"
+          },
+          "answer": "expr: I_StopOk OR (NOT Q_InverterEnable AND NOT Q_AzimuthFwd AND NOT Q_AzimuthRev AND NOT Q_TiltUp AND NOT Q_TiltDown)"
+        },
+        {
+          "id": "Q32",
+          "question": "互鎖「逆變器無故障」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "逆變器無故障"
+          },
+          "answer": "expr: I_InverterFaultOk OR NOT Q_InverterEnable"
+        },
+        {
+          "id": "Q33",
+          "question": "互鎖「方位角正反轉互鎖」:NOT (Q_AzimuthFwd AND Q_AzimuthRev) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "方位角正反轉互鎖"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q34",
+          "question": "互鎖「仰角升起收平互鎖」:NOT (Q_TiltUp AND Q_TiltDown) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "仰角升起收平互鎖"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q35",
+          "question": "互鎖「緊急停止回路正常」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "緊急停止回路正常"
+          },
+          "answer": "expr: I_StopOk OR (NOT Q_InverterEnable AND NOT Q_AzimuthFwd AND NOT Q_AzimuthRev AND NOT Q_TiltUp AND NOT Q_TiltDown)"
+        },
+        {
+          "id": "Q36",
+          "question": "互鎖「東極限未觸發」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "東極限未觸發"
+          },
+          "answer": "expr: I_EastLimitOk OR NOT Q_AzimuthFwd"
+        },
+        {
+          "id": "Q37",
+          "question": "互鎖「西極限未觸發」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "西極限未觸發"
+          },
+          "answer": "expr: I_WestLimitOk OR NOT Q_AzimuthRev"
+        },
+        {
+          "id": "Q38",
+          "question": "互鎖「仰角上限未觸發」:TBD 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "仰角上限未觸發"
+          },
+          "answer": "expr: I_TiltMaxLimitOk OR NOT Q_TiltUp"
+        },
+        {
+          "id": "Q39",
+          "question": "安全功能「Drive_Output_Mutual_Exclusion_Backup」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "Drive_Output_Mutual_Exclusion_Backup"
+          },
+          "answer": "plc_backup"
+        }
+      ]
+    }
+  ],
+  "draft": {
+    "provider": "openai",
+    "model": "gpt-5.4",
+    "round": 2,
+    "reverted": [],
+    "applied": [
+      "Q19: SOLAR_TRACK_START_THRESHOLD_WM2 = 150",
+      "Q19: SOLAR_TRACK_START_THRESHOLD_WM2 單位 = W",
+      "Q19: SOLAR_TRACK_START_THRESHOLD_WM2 回差 = 30",
+      "Q20: SOLAR_TRACK_STOP_THRESHOLD_WM2 = 80",
+      "Q20: SOLAR_TRACK_STOP_THRESHOLD_WM2 單位 = W",
+      "Q20: SOLAR_TRACK_STOP_THRESHOLD_WM2 回差 = 20",
+      "Q21: WIND_STOW_THRESHOLD_MS = 18",
+      "Q21: WIND_STOW_THRESHOLD_MS 回差 = 3",
+      "Q22: WIND_RECOVERY_DELAY_S = 6 s",
+      "Q23: PRECHECK_DELAY_S = 3 s",
+      "Q24: STOW_TIMEOUT_S = 12 s",
+      "Q25: I_StopOk safety = none",
+      "Q26: I_EStopOk active = 正常未觸發",
+      "Q26: I_EStopOk fail_state = FALSE",
+      "Q27: I_InverterFaultOk active = 正常未觸發",
+      "Q27: I_InverterFaultOk fail_state = FALSE",
+      "Q28: I_EastLimitOk active = 正常未觸發",
+      "Q28: I_EastLimitOk fail_state = FALSE",
+      "Q29: I_WestLimitOk active = 正常未觸發",
+      "Q29: I_WestLimitOk fail_state = FALSE",
+      "Q30: I_TiltMaxLimitOk active = 正常未觸發",
+      "Q30: I_TiltMaxLimitOk fail_state = FALSE",
+      "Q31: 互鎖 停止按鈕回路正常 = I_StopOk OR (NOT Q_InverterEnable AND NOT Q_AzimuthFwd AND NOT Q_AzimuthRev AND NOT Q_TiltUp AND NOT Q_TiltDown)",
+      "Q32: 互鎖 逆變器無故障 = I_InverterFaultOk OR NOT Q_InverterEnable",
+      "Q33: 互鎖 方位角正反轉互鎖 已確認",
+      "Q34: 互鎖 仰角升起收平互鎖 已確認",
+      "Q35: 互鎖 緊急停止回路正常 = I_StopOk OR (NOT Q_InverterEnable AND NOT Q_AzimuthFwd AND NOT Q_AzimuthRev AND NOT Q_TiltUp AND NOT Q_TiltDown)",
+      "Q36: 互鎖 東極限未觸發 = I_EastLimitOk OR NOT Q_AzimuthFwd",
+      "Q37: 互鎖 西極限未觸發 = I_WestLimitOk OR NOT Q_AzimuthRev",
+      "Q38: 互鎖 仰角上限未觸發 = I_TiltMaxLimitOk OR NOT Q_TiltUp",
+      "Q39: Drive_Output_Mutual_Exclusion_Backup responsibility = plc_backup"
+    ],
+    "not_applied": [
+      {
+        "id": "Q19",
+        "msg": "單位由 W/m² 改為 W(依回答);若要維持 W/m²,請換算後重新回答"
+      },
+      {
+        "id": "Q20",
+        "msg": "單位由 W/m² 改為 W(依回答);若要維持 W/m²,請換算後重新回答"
+      }
+    ],
+    "kept": []
+  },
+  "plan": {
+    "io_estimate": {
+      "DI": 10,
+      "DQ": 9,
+      "AI": 4,
+      "AQ": 0
+    },
+    "spare_percent": 20,
+    "io_with_spare": {
+      "DI": 12,
+      "DQ": 11,
+      "AI": 5,
+      "AQ": 0
+    },
+    "rack": {
+      "name": "SolarTrackerPowerStation 控制系統建議機架(E15 規劃,待確認)",
+      "catalog": "s7_1200",
+      "cpu": "CPU 1214C DC/DC/DC",
+      "slots": {
+        "2": {
+          "model": "SM 1222 DQ16"
+        },
+        "3": {
+          "model": "SM 1231 AI4",
+          "analog": {
+            "AI.0": {
+              "range": "4-20mA",
+              "note": "日照強度",
+              "scale": [
+                0,
+                1200
+              ],
+              "unit": "W/m²"
+            },
+            "AI.1": {
+              "range": "4-20mA",
+              "note": "風速感測",
+              "scale": [
+                0,
+                35
+              ],
+              "unit": "m/s"
+            },
+            "AI.2": {
+              "range": "4-20mA",
+              "note": "方位角回饋",
+              "scale": [
+                -90,
+                90
+              ],
+              "unit": "deg"
+            },
+            "AI.3": {
+              "range": "4-20mA",
+              "note": "仰角回饋",
+              "scale": [
+                0,
+                85
+              ],
+              "unit": "deg"
+            }
+          }
+        },
+        "4": {
+          "model": "SM 1231 AI4",
+          "analog": {
+            "AI.0": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.1": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.2": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.3": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            }
+          }
+        }
+      }
+    },
+    "rack_totals": {
+      "DI": 14,
+      "DQ": 26,
+      "AI": 10,
+      "AQ": 0
+    },
+    "rack_notes": []
+  },
+  "signoff": {
+    "by": "Eng. Antigravity",
+    "date": "2026-12-31",
+    "hash": "c10327f474cead0e"
+  }
+}

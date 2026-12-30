@@ -84,6 +84,7 @@ interface SpecIssue {
   msg: string;
   line?: number;
   source?: string;
+  feedback?: boolean;
 }
 
 interface ProviderInfo {
@@ -1098,6 +1099,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                     {programIssues.map((iss, idx) => (
                       <div key={idx} className={`spec-issue ${iss.severity}`}>
                         <span className="iss-badge">{iss.source || iss.severity}</span>
+                        {iss.feedback && <span className="iss-badge" style={{ background: '#fef3c7', color: '#92400e', borderColor: '#f59e0b' }}>建議修正</span>}
                         <span className="mono">L{iss.line ?? 0}</span>
                         <span>{iss.msg}</span>
                       </div>

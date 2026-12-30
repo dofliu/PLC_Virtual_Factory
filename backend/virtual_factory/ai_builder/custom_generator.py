@@ -920,6 +920,8 @@ def generate_custom_production_line(
             emit("stage1a", 10, f"呼叫 {provider} ({model or '最新預設模型'}) 撰寫 IEC 61131-3 ST 控制程式...")
         st_errors_local = locals().get("st_errors", [])
         st_errors = list(st_errors_local)
+        asked_feedback = False
+        best_fallback: tuple[str, list[dict[str, str]]] | None = None
         for attempt in range(3):
             prompt = f"請為以下全新工業產線撰寫完整可閉環運行的 IEC 61131-3 ST 程式：\n{req_clean}"
             if spec_prompt_block:
@@ -942,7 +944,7 @@ def generate_custom_production_line(
                     stage1_repairs += 1
                 emit("stage1a", 14 + attempt * 3, f"ST 靜態檢查自動修復 (第 {attempt + 1} 次)：{st_errors[0][:100]}")
                 prompt += (
-                    "\n\n前一次 ST 程式在 PLC_ST_Auto 檢查器中發生錯誤：\n"
+                    "\n\n前一次 ST 程式在 PLC_ST_Auto 檢查器中發現以下問題：\n"
                     + "\n".join(f"- {e}" for e in st_errors)
                     + (f"\n\n前次 ST 程式：\n```iecst\n{st_code}\n```" if st_code else "")
                     + "\n請修正後重新輸出完整 ```iecst 區塊。"
@@ -986,13 +988,23 @@ def generate_custom_production_line(
                         st_errors = sp_errs[:8]
                         continue
                 meta = adp.load(st_code, scan_ms=10)
-                st_meta_summary = [{"name": m.name, "section": m.section, "type": m.type} for m in meta if m.section in ("input", "output")]
+                meta_summary = [{"name": m.name, "section": m.section, "type": m.type} for m in meta if m.section in ("input", "output")]
+                best_fallback = (st_code, meta_summary)
+                fb_warns = [i for i in issues if getattr(i, "feedback", False)]
+                if fb_warns and not asked_feedback and attempt < 2:
+                    asked_feedback = True
+                    st_errors = [f"Line {w.line}: [feedback warning] {w.msg}" for w in fb_warns[:8]]
+                    continue
+                st_meta_summary = meta_summary
                 st_errors = []
                 break
             except PLCAdapterError as exc:
                 st_errors = [str(exc)]
             finally:
                 adp.close()
+        if st_errors and best_fallback is not None:
+            st_code, st_meta_summary = best_fallback
+            st_errors = []
         if st_errors:
             raise LLMError("階段 1A（ST 靜態檢查）未通過：\n" + "\n".join(st_errors[:5]))
 
