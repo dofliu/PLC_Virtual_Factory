@@ -1,0 +1,1086 @@
+{
+  "spec_version": 1,
+  "project": "FreightElevator4Floor",
+  "requirement": "工業四層貨梯與載重門禁互鎖工作站（FreightElevator4Floor）：\n1. 機台目標：於 F1(0.0 m)、F2(3.0 m)、F3(6.0 m)、F4(9.0 m) 四個樓層間自動巡迴運送貨棧板；按下啟動按鈕 I_StartPB 後即自動鎖閉門鎖並循環運行 F1->F2->F3->F4->F1（無須額外按呼叫按鈕），亦可於運轉中透過樓層呼叫按鈕優先插隊，每抵達一樓層累計運輸趟次 C_TripCount。\n2. 數位輸入 (DI)：啟動按鈕 I_StartPB (NO)、停止按鈕 I_StopOk (NC)、復歸按鈕 I_ResetPB (NO)、急停安全迴路 I_EStopOk (NC, hardwired 安全繼電器)、層門/轎門安全鎖閉連鎖 I_DoorLockClosedOk (NC)、井道上下極限保護 I_OvertravelOk (NC)、一至四樓呼叫按鈕 I_CallF1PB / I_CallF2PB / I_CallF3PB / I_CallF4PB (NO)。\n3. 數位輸出 (DQ)：上行接觸器 Q_MotorUp、下行接觸器 Q_MotorDown、機械煞車釋放 Q_BrakeRelease、自動關門 Q_DoorCloseCmd、自動開門 Q_DoorOpenCmd、超載蜂鳴器 Q_OverloadBuzzer、三色燈 Q_TowerGreen / Q_TowerYellow / Q_TowerRed。\n4. 類比工程量 (REAL)：\n   - AI_CarLoadKg (0..2500 kg)：轎廂底部荷重元，額定載重上限 2000 kg，超載 (>= 2000 kg) 禁止關門並鳴響蜂鳴器。\n   - AI_CarHeightM (0..12 m)：井道絕對高度編碼器，四層平層位置 0.0 / 3.0 / 6.0 / 9.0 m（平層誤差 ±0.08 m）。\n   - AQ_DriveSpeedPct (0..100 %)：變頻器 VFD 類比速度指令，巡航高速 85 %、平層低速 20 %、停機 0 %。\n5. 控制順序：IDLE -> DOOR_CLOSING -> MOVING_UP 或 MOVING_DOWN（高速巡航並在接近目標樓層 0.6 m 內切換低速平層）-> LEVELING_BRAKE -> DOOR_OPENING -> UNLOAD_DWELL -> 下一目標樓層。\n6. 安全互鎖：上行 Q_MotorUp 與下行 Q_MotorDown 嚴禁同時為 TRUE；開門 Q_DoorOpenCmd 與關門 Q_DoorCloseCmd 嚴禁同時為 TRUE；任一門鎖未閉合 (NOT I_DoorLockClosedOk) 嚴禁釋放煞車或移動；急停或井道超程立即切斷動力與煞車鎖固並跳脫 ALARM。\n7. 故意留白參數（請 AI 標記 TBD 並提問）：各層門開啟停留時間 (UNLOAD_DWELL_TIME)、關門到位時間 (DOOR_CLOSE_TIME)、單趟運行看門狗逾時 (TRAVEL_TIMEOUT) 先由業主後續確認。",
+  "units": [
+    {
+      "name": "FreightElevator4Floor",
+      "description": "單一控制單元，整合四層貨梯的巡迴與呼叫排程、運行與平層、層門與轎門連鎖、載重監視、趟次計數及狀態指示。",
+      "functions": [
+        "按下 I_StartPB 後自動開始關門與鎖閉程序，不需樓層呼叫即可按 F1、F2、F3、F4、F1 的順序巡迴。",
+        "接收運轉中的樓層呼叫並優先排程；同時呼叫、途中改派及插隊後的巡迴續接規則待確認。",
+        "以 AI_CarHeightM 判斷運行方向、切換平層低速及判定到層；控制方向接觸器、變頻器速度指令與機械煞車釋放。",
+        "以 AI_CarLoadKg 監視載重；達到或超過額定載重上限時禁止關門並鳴響 Q_OverloadBuzzer。",
+        "每抵達一個樓層，將內部累計量 C_TripCount 加計一趟；同一次到達不得因重複掃描而重計。",
+        "處理停止、復歸、警報狀態及三色燈指示；一般停止與復歸政策、警報清除方式及燈號對應待確認。",
+        "監視急停、門鎖與井道超程狀態；主 PLC 僅提供功能備援與診斷，不取代經認證的安全繼電器或安全 PLC。"
+      ],
+      "io": [
+        {
+          "name": "I_StartPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "啟動按鈕。",
+          "contact": "NO",
+          "source": "doc",
+          "address": "%I0.0"
+        },
+        {
+          "name": "I_StopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "一般停止按鈕回路。",
+          "contact": "NC",
+          "source": "doc",
+          "address": "%I0.1"
+        },
+        {
+          "name": "I_ResetPB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "復歸按鈕。",
+          "contact": "NO",
+          "source": "doc",
+          "address": "%I0.2"
+        },
+        {
+          "name": "I_EStopOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "急停安全迴路狀態；主 PLC 用於監視與功能備援。",
+          "contact": "NC",
+          "source": "doc",
+          "safety": "hardwired",
+          "address": "%I0.3"
+        },
+        {
+          "name": "I_DoorLockClosedOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "層門與轎門安全鎖閉連鎖。",
+          "address": "%I0.4",
+          "contact": "NC",
+          "source": "user"
+        },
+        {
+          "name": "I_OvertravelOk",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "井道上下極限保護迴路狀態。",
+          "contact": "NC",
+          "source": "doc",
+          "address": "%I0.5"
+        },
+        {
+          "name": "I_CallF1PB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "一樓呼叫按鈕。",
+          "contact": "NO",
+          "source": "doc",
+          "address": "%I0.6"
+        },
+        {
+          "name": "I_CallF2PB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "二樓呼叫按鈕。",
+          "contact": "NO",
+          "source": "doc",
+          "address": "%I0.7"
+        },
+        {
+          "name": "I_CallF3PB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "三樓呼叫按鈕。",
+          "contact": "NO",
+          "source": "doc",
+          "address": "%I1.0"
+        },
+        {
+          "name": "I_CallF4PB",
+          "type": "BOOL",
+          "direction": "IN",
+          "kind": "DI",
+          "comment": "四樓呼叫按鈕。",
+          "contact": "NO",
+          "source": "doc",
+          "address": "%I1.1"
+        },
+        {
+          "name": "Q_MotorUp",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "上行接觸器命令。",
+          "address": "%Q0.0"
+        },
+        {
+          "name": "Q_MotorDown",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "下行接觸器命令。",
+          "address": "%Q0.1"
+        },
+        {
+          "name": "Q_BrakeRelease",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "機械煞車釋放命令。",
+          "address": "%Q0.2"
+        },
+        {
+          "name": "Q_DoorCloseCmd",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "自動關門命令。",
+          "address": "%Q0.3"
+        },
+        {
+          "name": "Q_DoorOpenCmd",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "自動開門命令。",
+          "address": "%Q0.4"
+        },
+        {
+          "name": "Q_OverloadBuzzer",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "超載蜂鳴器命令。",
+          "address": "%Q0.5"
+        },
+        {
+          "name": "Q_TowerGreen",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色燈綠燈。",
+          "address": "%Q0.6"
+        },
+        {
+          "name": "Q_TowerYellow",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色燈黃燈。",
+          "address": "%Q0.7"
+        },
+        {
+          "name": "Q_TowerRed",
+          "type": "BOOL",
+          "direction": "OUT",
+          "kind": "DQ",
+          "comment": "三色燈紅燈。",
+          "address": "%Q1.0"
+        },
+        {
+          "name": "AI_CarLoadKg",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "轎廂底部荷重元的載重工程量，單位為 kg。",
+          "address": "%IW112"
+        },
+        {
+          "name": "AI_CarHeightM",
+          "type": "REAL",
+          "direction": "IN",
+          "kind": "AI",
+          "comment": "井道絕對高度編碼器的高度工程量，單位為 m。",
+          "address": "%IW114"
+        },
+        {
+          "name": "AQ_DriveSpeedPct",
+          "type": "REAL",
+          "direction": "OUT",
+          "kind": "AQ",
+          "comment": "變頻器速度工程量指令，單位為百分比。",
+          "address": "%QW128"
+        }
+      ],
+      "setpoints": [
+        {
+          "name": "CAR_LOAD_MIN_KG",
+          "value": 0,
+          "source": "user",
+          "unit": "kg",
+          "comment": "載重輸入工程量下限。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "CAR_LOAD_MAX_KG",
+          "value": 2500,
+          "source": "user",
+          "unit": "kg",
+          "comment": "載重輸入工程量上限，並非額定載重上限。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "OVERLOAD_LIMIT_KG",
+          "value": 2000,
+          "source": "user",
+          "unit": "kg",
+          "comment": "含等號的超載門檻；達門檻即禁止關門並鳴響蜂鳴器。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "CAR_HEIGHT_MIN_M",
+          "value": 0,
+          "source": "user",
+          "unit": "m",
+          "comment": "高度輸入工程量下限。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "CAR_HEIGHT_MAX_M",
+          "value": 12,
+          "source": "user",
+          "unit": "m",
+          "comment": "高度輸入工程量上限，並非超程保護設定值。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "F1_HEIGHT_M",
+          "value": 0,
+          "source": "user",
+          "unit": "m",
+          "comment": "一樓平層標稱高度。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "F2_HEIGHT_M",
+          "value": 3,
+          "source": "user",
+          "unit": "m",
+          "comment": "二樓平層標稱高度。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "F3_HEIGHT_M",
+          "value": 6,
+          "source": "user",
+          "unit": "m",
+          "comment": "三樓平層標稱高度。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "F4_HEIGHT_M",
+          "value": 9,
+          "source": "user",
+          "unit": "m",
+          "comment": "四樓平層標稱高度。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "LEVEL_TOLERANCE_M",
+          "value": 0.08,
+          "source": "user",
+          "unit": "m",
+          "comment": "目標樓層高度的雙側平層容許誤差；不等同安全門區許可。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "SLOWDOWN_DISTANCE_M",
+          "value": 0.6,
+          "source": "user",
+          "unit": "m",
+          "comment": "距目標樓層切換至平層低速的接近距離。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "DRIVE_SPEED_MIN_PCT",
+          "value": 0,
+          "source": "user",
+          "unit": "%",
+          "comment": "速度指令工程量下限。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "DRIVE_SPEED_MAX_PCT",
+          "value": 100,
+          "source": "user",
+          "unit": "%",
+          "comment": "速度指令工程量上限。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "DRIVE_CRUISE_PCT",
+          "value": 85,
+          "source": "user",
+          "unit": "%",
+          "comment": "巡航高速指令。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "DRIVE_LEVEL_PCT",
+          "value": 20,
+          "source": "user",
+          "unit": "%",
+          "comment": "平層低速指令。",
+          "hysteresis": "TBD"
+        },
+        {
+          "name": "DRIVE_STOP_PCT",
+          "value": 0,
+          "source": "user",
+          "unit": "%",
+          "comment": "停機速度指令；不作為已停止的證明。",
+          "hysteresis": "TBD"
+        }
+      ],
+      "timeouts": [
+        {
+          "name": "UNLOAD_DWELL_TIME",
+          "seconds": 1.5,
+          "source": "user",
+          "comment": "各層門開啟後的裝卸停留時間；待業主確認是否各層共用。"
+        },
+        {
+          "name": "DOOR_CLOSE_TIME",
+          "seconds": 1.2,
+          "source": "user",
+          "comment": "關門到位的容許等待時間。"
+        },
+        {
+          "name": "TRAVEL_TIMEOUT",
+          "seconds": 15,
+          "source": "user",
+          "comment": "單趟運行看門狗逾時。"
+        }
+      ],
+      "sequences": [
+        {
+          "name": "自動啟動與巡迴",
+          "steps": [
+            "在 IDLE 接受 I_StartPB 啟動要求，依待確認的初始樓層規則選擇目標，進入 DOOR_CLOSING。",
+            "未超載時下達關門命令並等待鎖閉確認；未取得 I_DoorLockClosedOk，不得釋放煞車或啟動行走。關門逾時後的處置待確認。",
+            "門鎖已閉合且運行許可成立後，依目標位置進入 MOVING_UP 或 MOVING_DOWN。依待確認的設備介面順序建立驅動與釋放煞車；巡航使用 DRIVE_CRUISE_PCT。",
+            "接近目標樓層至 SLOWDOWN_DISTANCE_M 內時切換為 DRIVE_LEVEL_PCT，依 LEVEL_TOLERANCE_M 判定平層位置，進入 LEVELING_BRAKE。單趟看門狗的起止事件與逾時處置待確認。",
+            "下達 DRIVE_STOP_PCT，依待確認的停車回授及煞車時序完成停車。確認到層事件後將 C_TripCount 加計一趟。",
+            "在待確認的停妥及開門許可成立後進入 DOOR_OPENING，發出開門命令；依待確認的開門到位判據進入 UNLOAD_DWELL。",
+            "停留完成後優先處理可接受的樓層呼叫；無優先呼叫時按 F1、F2、F3、F4、F1 的順序選擇下一目標，再進入 DOOR_CLOSING。"
+          ]
+        },
+        {
+          "name": "一般停止",
+          "steps": [
+            "收到 I_StopOk 所代表的一般停止要求後，依待確認的停止政策處理當前動作及後續派車。",
+            "依核定的停車和煞車時序停妥；停妥位置、門狀態、返回 IDLE 條件及待辦呼叫處理待確認。"
+          ]
+        },
+        {
+          "name": "安全跳脫與復歸",
+          "steps": [
+            "急停或井道超程時，由經認證的安全迴路立即切斷動力並鎖固煞車；不得依賴主 PLC 掃描或速度指令達成。",
+            "主 PLC 偵測急停或超程跳脫後進入 ALARM，撤銷運行與煞車釋放命令，並將速度指令設為 DRIVE_STOP_PCT，作為功能備援。",
+            "I_ResetPB 的接受條件、安全迴路復歸方式，以及復歸後是否須重新啟動，待確認。"
+          ]
+        }
+      ],
+      "interlocks": [
+        {
+          "name": "上下行命令互斥",
+          "expr": "NOT (Q_MotorUp AND Q_MotorDown)",
+          "source": "user",
+          "quote": "上行 Q_MotorUp 與下行 Q_MotorDown 嚴禁同時為 TRUE"
+        },
+        {
+          "name": "開關門命令互斥",
+          "expr": "NOT (Q_DoorOpenCmd AND Q_DoorCloseCmd)",
+          "source": "user",
+          "quote": "開門 Q_DoorOpenCmd 與關門 Q_DoorCloseCmd 嚴禁同時為 TRUE"
+        },
+        {
+          "name": "門鎖未閉合時禁止運行及釋放煞車",
+          "expr": "I_DoorLockClosedOk OR NOT (Q_MotorUp OR Q_MotorDown OR Q_BrakeRelease)",
+          "source": "user",
+          "quote": "任一門鎖未閉合 (NOT I_DoorLockClosedOk) 嚴禁釋放煞車或移動"
+        },
+        {
+          "name": "超載時禁止關門",
+          "expr": "NOT (Q_DoorCloseCmd AND (AI_CarLoadKg >= OVERLOAD_LIMIT_KG))",
+          "source": "user",
+          "quote": "超載 (>= 2000 kg) 禁止關門並鳴響蜂鳴器"
+        }
+      ],
+      "safety_functions": [
+        {
+          "name": "急停切斷動力與煞車鎖固",
+          "description": "急停時由經認證的硬接線安全繼電器立即切斷動力並鎖固煞車。主 PLC 僅監視、進入 ALARM 並撤銷命令作功能備援。所需安全等級：TBD。",
+          "responsibility": "safety_relay",
+          "io": [
+            "I_EStopOk",
+            "Q_MotorUp",
+            "Q_MotorDown",
+            "Q_BrakeRelease",
+            "AQ_DriveSpeedPct"
+          ]
+        },
+        {
+          "name": "層門與轎門安全鎖閉",
+          "description": "任一門鎖未閉合時，經認證的安全繼電器或安全 PLC 必須阻止煞車釋放及轎廂移動；主 PLC 互鎖僅為功能備援。所需安全等級：TBD。",
+          "responsibility": "plc_backup",
+          "io": [
+            "I_DoorLockClosedOk",
+            "Q_MotorUp",
+            "Q_MotorDown",
+            "Q_BrakeRelease"
+          ]
+        },
+        {
+          "name": "井道上下極限保護",
+          "description": "井道超程時，由經認證的安全繼電器或安全 PLC 立即切斷動力並鎖固煞車。主 PLC 僅監視、進入 ALARM 並撤銷命令作功能備援。所需安全等級：TBD。",
+          "responsibility": "plc_backup",
+          "io": [
+            "I_OvertravelOk",
+            "Q_MotorUp",
+            "Q_MotorDown",
+            "Q_BrakeRelease",
+            "AQ_DriveSpeedPct"
+          ]
+        }
+      ],
+      "open_questions": [
+        {
+          "question": "首次啟動或停電復電時，若轎廂已停在其他樓層、停在兩層之間或位置無效，應如何選定首站或進入救援模式，而不是直接開始自動巡迴？",
+          "id": "Q1",
+          "answer": "1"
+        },
+        {
+          "question": "同時有多個樓層呼叫時如何排序、合併及清除？行駛中是否允許更換當前目標，插隊完成後從哪一站接續原巡迴？",
+          "id": "Q2",
+          "answer": "1"
+        },
+        {
+          "question": "一般停止發生在關門、行駛或裝卸停留時，各應如何停車、處理門及保留呼叫？恢復後是否必須重新按啟動？",
+          "id": "Q3",
+          "answer": "1.5 s"
+        },
+        {
+          "question": "門機如何確認開門到位及關門完成、是否另有鎖門命令，以及防夾或門受阻時應如何處理？",
+          "id": "Q4",
+          "answer": "1.2 s"
+        },
+        {
+          "question": "UNLOAD_DWELL_TIME 是各樓層共用還是分層設定？應從哪個開門事件起算，裝卸未完成時如何延長或重新起算？",
+          "id": "Q5",
+          "answer": "1.2 s"
+        },
+        {
+          "question": "DOOR_CLOSE_TIME 應從哪個關門事件起算、由哪個回授結束？逾時後應重新開門、重試，還是鎖存警報等待復歸？",
+          "id": "Q6",
+          "answer": "1.2 s"
+        },
+        {
+          "question": "TRAVEL_TIMEOUT 應從哪個起動事件起算、由哪個到達事件結束？若途中插隊改派，計時如何處理，逾時後採用何種停車與復歸程序？",
+          "id": "Q7",
+          "answer": "15 s"
+        },
+        {
+          "question": "變頻器、接觸器與機械煞車有哪些可用回授，並如何用這些回授確認起動允許、方向切換及停妥後開門？",
+          "id": "Q8",
+          "answer": "1.2 s"
+        },
+        {
+          "question": "是否須有獨立的安全門區及靜止證明才可開門，運行中失去門鎖時由安全迴路執行何種停車與復歸程序？",
+          "id": "Q9",
+          "answer": "1.2 s"
+        },
+        {
+          "question": "若載重或高度訊號斷線、超出量程或停滯，如何判定訊號失效，並分別處理關門、在途停車、開門及警報？",
+          "id": "Q10",
+          "answer": "FALSE"
+        },
+        {
+          "question": "超載若發生於關門途中或行駛中，除禁止關門及鳴響蜂鳴器外，是否要重新開門、禁止起動或採取其他處置？",
+          "id": "Q11",
+          "answer": "2000 kg"
+        },
+        {
+          "question": "三色燈各狀態如何對應待機、運轉、超載及警報；多種狀態同時發生時如何排序，哪些警報需要鎖存、記錄或人工確認？",
+          "id": "Q12",
+          "answer": "2000 kg"
+        },
+        {
+          "question": "急停或超程解除後，安全迴路與 PLC 警報如何分別復歸，超程後是否只允許受控檢修或救援運行？",
+          "id": "Q13",
+          "answer": "1"
+        },
+        {
+          "question": "C_TripCount 是否須斷電保留或允許清零？啟動時已在樓層、原地重新開門或檢修運行是否計趟？",
+          "id": "Q14",
+          "answer": "1.2 s"
+        },
+        {
+          "id": "Q15",
+          "question": "設定值 CAR_LOAD_MIN_KG(載重輸入工程量下限。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "CAR_LOAD_MIN_KG"
+          },
+          "answer": "0 kg"
+        },
+        {
+          "id": "Q16",
+          "question": "設定值 CAR_LOAD_MAX_KG(載重輸入工程量上限，並非額定載重上限。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "CAR_LOAD_MAX_KG"
+          },
+          "answer": "2500 kg"
+        },
+        {
+          "id": "Q17",
+          "question": "設定值 OVERLOAD_LIMIT_KG(含等號的超載門檻；達門檻即禁止關門並鳴響蜂鳴器。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "OVERLOAD_LIMIT_KG"
+          },
+          "answer": "2000 kg"
+        },
+        {
+          "id": "Q18",
+          "question": "設定值 CAR_HEIGHT_MIN_M(高度輸入工程量下限。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "CAR_HEIGHT_MIN_M"
+          },
+          "answer": "0 m"
+        },
+        {
+          "id": "Q19",
+          "question": "設定值 CAR_HEIGHT_MAX_M(高度輸入工程量上限，並非超程保護設定值。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "CAR_HEIGHT_MAX_M"
+          },
+          "answer": "12 m"
+        },
+        {
+          "id": "Q20",
+          "question": "設定值 F1_HEIGHT_M(一樓平層標稱高度。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "F1_HEIGHT_M"
+          },
+          "answer": "0.0 m"
+        },
+        {
+          "id": "Q21",
+          "question": "設定值 F2_HEIGHT_M(二樓平層標稱高度。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "F2_HEIGHT_M"
+          },
+          "answer": "3.0 m"
+        },
+        {
+          "id": "Q22",
+          "question": "設定值 F3_HEIGHT_M(三樓平層標稱高度。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "F3_HEIGHT_M"
+          },
+          "answer": "6.0 m"
+        },
+        {
+          "id": "Q23",
+          "question": "設定值 F4_HEIGHT_M(四樓平層標稱高度。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "F4_HEIGHT_M"
+          },
+          "answer": "9.0 m"
+        },
+        {
+          "id": "Q24",
+          "question": "設定值 LEVEL_TOLERANCE_M(目標樓層高度的雙側平層容許誤差；不等同安全門區許可。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "LEVEL_TOLERANCE_M"
+          },
+          "answer": "0.08 m"
+        },
+        {
+          "id": "Q25",
+          "question": "設定值 SLOWDOWN_DISTANCE_M(距目標樓層切換至平層低速的接近距離。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "SLOWDOWN_DISTANCE_M"
+          },
+          "answer": "0.6 m"
+        },
+        {
+          "id": "Q26",
+          "question": "設定值 DRIVE_SPEED_MIN_PCT(速度指令工程量下限。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DRIVE_SPEED_MIN_PCT"
+          },
+          "answer": "0 %"
+        },
+        {
+          "id": "Q27",
+          "question": "設定值 DRIVE_SPEED_MAX_PCT(速度指令工程量上限。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DRIVE_SPEED_MAX_PCT"
+          },
+          "answer": "100 %"
+        },
+        {
+          "id": "Q28",
+          "question": "設定值 DRIVE_CRUISE_PCT(巡航高速指令。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DRIVE_CRUISE_PCT"
+          },
+          "answer": "85 %"
+        },
+        {
+          "id": "Q29",
+          "question": "設定值 DRIVE_LEVEL_PCT(平層低速指令。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DRIVE_LEVEL_PCT"
+          },
+          "answer": "20 %"
+        },
+        {
+          "id": "Q30",
+          "question": "設定值 DRIVE_STOP_PCT(停機速度指令；不作為已停止的證明。)的數值與單位?有回差嗎(回差 = ?)",
+          "target": {
+            "kind": "setpoint",
+            "name": "DRIVE_STOP_PCT"
+          },
+          "answer": "0 %"
+        },
+        {
+          "id": "Q31",
+          "question": "逾時 UNLOAD_DWELL_TIME(各層門開啟後的裝卸停留時間；待業主確認是否各層共用。)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "UNLOAD_DWELL_TIME"
+          },
+          "answer": "1.5 s"
+        },
+        {
+          "id": "Q32",
+          "question": "逾時 DOOR_CLOSE_TIME(關門到位的容許等待時間。)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "DOOR_CLOSE_TIME"
+          },
+          "answer": "1.2 s"
+        },
+        {
+          "id": "Q33",
+          "question": "逾時 TRAVEL_TIMEOUT(單趟運行看門狗逾時。)是幾秒?",
+          "target": {
+            "kind": "timeout",
+            "name": "TRAVEL_TIMEOUT"
+          },
+          "answer": "15 s"
+        },
+        {
+          "id": "Q34",
+          "question": "輸入 I_StartPB(啟動按鈕。,NO):TRUE 代表什麼?",
+          "target": {
+            "kind": "io",
+            "name": "I_StartPB"
+          },
+          "answer": "1"
+        },
+        {
+          "id": "Q35",
+          "question": "輸入 I_StopOk(一般停止按鈕回路。,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_StopOk"
+          },
+          "answer": "FALSE"
+        },
+        {
+          "id": "Q36",
+          "question": "輸入 I_ResetPB(復歸按鈕。,NO):TRUE 代表什麼?",
+          "target": {
+            "kind": "io",
+            "name": "I_ResetPB"
+          },
+          "answer": "1"
+        },
+        {
+          "id": "Q37",
+          "question": "輸入 I_EStopOk(急停安全迴路狀態；主 PLC 用於監視與功能備援。,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_EStopOk"
+          },
+          "answer": "FALSE"
+        },
+        {
+          "id": "Q38",
+          "question": "輸入 I_DoorLockClosedOk(層門與轎門安全鎖閉連鎖。)的接點型式 NO / NC?TRUE 代表什麼?NC 時斷線讀到 TRUE 或 FALSE?安全等級 none / backup / hardwired?",
+          "target": {
+            "kind": "io",
+            "name": "I_DoorLockClosedOk"
+          },
+          "answer": "NC"
+        },
+        {
+          "id": "Q39",
+          "question": "輸入 I_OvertravelOk(井道上下極限保護迴路狀態。,NC):TRUE 代表什麼?斷線讀到 TRUE 或 FALSE?",
+          "target": {
+            "kind": "io",
+            "name": "I_OvertravelOk"
+          },
+          "answer": "FALSE"
+        },
+        {
+          "id": "Q40",
+          "question": "輸入 I_CallF1PB(一樓呼叫按鈕。,NO):TRUE 代表什麼?",
+          "target": {
+            "kind": "io",
+            "name": "I_CallF1PB"
+          },
+          "answer": "0.0 m"
+        },
+        {
+          "id": "Q41",
+          "question": "輸入 I_CallF2PB(二樓呼叫按鈕。,NO):TRUE 代表什麼?",
+          "target": {
+            "kind": "io",
+            "name": "I_CallF2PB"
+          },
+          "answer": "3.0 m"
+        },
+        {
+          "id": "Q42",
+          "question": "輸入 I_CallF3PB(三樓呼叫按鈕。,NO):TRUE 代表什麼?",
+          "target": {
+            "kind": "io",
+            "name": "I_CallF3PB"
+          },
+          "answer": "6.0 m"
+        },
+        {
+          "id": "Q43",
+          "question": "輸入 I_CallF4PB(四樓呼叫按鈕。,NO):TRUE 代表什麼?",
+          "target": {
+            "kind": "io",
+            "name": "I_CallF4PB"
+          },
+          "answer": "9.0 m"
+        },
+        {
+          "id": "Q44",
+          "question": "互鎖「上下行命令互斥」:NOT (Q_MotorUp AND Q_MotorDown) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "上下行命令互斥"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q45",
+          "question": "互鎖「開關門命令互斥」:NOT (Q_DoorOpenCmd AND Q_DoorCloseCmd) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "開關門命令互斥"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q46",
+          "question": "互鎖「門鎖未閉合時禁止運行及釋放煞車」:I_DoorLockClosedOk OR NOT (Q_MotorUp OR Q_MotorDown OR Q_BrakeRelease) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "門鎖未閉合時禁止運行及釋放煞車"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q47",
+          "question": "互鎖「超載時禁止關門」:NOT (Q_DoorCloseCmd AND (AI_CarLoadKg >= OVERLOAD_LIMIT_KG)) 每週期都必須成立,是否正確?(回答「確認」,或寫出正確的條件 expr: …)",
+          "target": {
+            "kind": "interlock",
+            "name": "超載時禁止關門"
+          },
+          "answer": "確認"
+        },
+        {
+          "id": "Q48",
+          "question": "安全功能「層門與轎門安全鎖閉」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "層門與轎門安全鎖閉"
+          },
+          "answer": "plc_backup"
+        },
+        {
+          "id": "Q49",
+          "question": "安全功能「井道上下極限保護」由誰實作:認證安全繼電器(safety_relay)、安全 PLC(safety_plc),或主控 PLC 只做功能層備援(plc_backup)?",
+          "target": {
+            "kind": "safety",
+            "name": "井道上下極限保護"
+          },
+          "answer": "plc_backup"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "scope": "控制系統(製程設計、設備選型與計算、預算、工期、法規許可不在範圍內)",
+    "external_inputs": [
+      "由電梯與製程專業工程師提供井道、轎廂、層門與棧板裝卸介面的設計資料，以及適用的貨梯規範、許可與驗收要求。",
+      "由設備與電氣工程師提供馬達、變頻器、接觸器、機械煞車、門機及荷重與位置量測設備的選型、容量計算、接線圖與設備介面資料。",
+      "由安全專業工程師提供危害評估、各安全功能所需安全等級、經認證的安全架構及驗證計畫，並確認急停、門鎖、超程與動力切斷、煞車鎖固的責任分界。",
+      "由業主與專案團隊提供預算與工期；兩者不屬於本控制規格。"
+    ],
+    "io_estimate": {
+      "DI": 10,
+      "DQ": 9,
+      "AI": 2,
+      "AQ": 1
+    },
+    "spare_percent": 20,
+    "io_with_spare": {
+      "DI": 12,
+      "DQ": 11,
+      "AI": 3,
+      "AQ": 2
+    },
+    "rack": {
+      "name": "FreightElevator4Floor 控制系統建議機架(E15 規劃,待確認)",
+      "catalog": "s7_1200",
+      "cpu": "CPU 1214C DC/DC/DC",
+      "slots": {
+        "2": {
+          "model": "SM 1222 DQ16"
+        },
+        "3": {
+          "model": "SM 1231 AI4",
+          "analog": {
+            "AI.0": {
+              "range": "4-20mA",
+              "note": "轎廂底部荷重元的載重工程量，單位為 kg。",
+              "scale": [
+                0,
+                2500
+              ],
+              "unit": "kg"
+            },
+            "AI.1": {
+              "range": "4-20mA",
+              "note": "井道絕對高度編碼器的高度工程量，單位為 m。",
+              "scale": [
+                0,
+                12
+              ],
+              "unit": "m"
+            },
+            "AI.2": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AI.3": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            }
+          }
+        },
+        "4": {
+          "model": "SM 1232 AQ4",
+          "analog": {
+            "AQ.0": {
+              "range": "4-20mA",
+              "note": "變頻器速度工程量指令，單位為百分比。",
+              "scale": [
+                0,
+                100
+              ],
+              "unit": "%"
+            },
+            "AQ.1": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AQ.2": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            },
+            "AQ.3": {
+              "range": "4-20mA",
+              "note": "量程待確認"
+            }
+          }
+        }
+      }
+    },
+    "rack_totals": {
+      "DI": 14,
+      "DQ": 26,
+      "AI": 6,
+      "AQ": 4
+    },
+    "rack_notes": []
+  },
+  "draft": {
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "round": 2,
+    "reverted": [],
+    "applied": [
+      "Q15: CAR_LOAD_MIN_KG = 0",
+      "Q16: CAR_LOAD_MAX_KG = 2500",
+      "Q17: OVERLOAD_LIMIT_KG = 2000",
+      "Q18: CAR_HEIGHT_MIN_M = 0",
+      "Q19: CAR_HEIGHT_MAX_M = 12",
+      "Q20: F1_HEIGHT_M = 0",
+      "Q21: F2_HEIGHT_M = 3",
+      "Q22: F3_HEIGHT_M = 6",
+      "Q23: F4_HEIGHT_M = 9",
+      "Q24: LEVEL_TOLERANCE_M = 0.08",
+      "Q25: SLOWDOWN_DISTANCE_M = 0.6",
+      "Q26: DRIVE_SPEED_MIN_PCT = 0",
+      "Q27: DRIVE_SPEED_MAX_PCT = 100",
+      "Q28: DRIVE_CRUISE_PCT = 85",
+      "Q29: DRIVE_LEVEL_PCT = 20",
+      "Q30: DRIVE_STOP_PCT = 0",
+      "Q31: UNLOAD_DWELL_TIME = 1.5 s",
+      "Q32: DOOR_CLOSE_TIME = 1.2 s",
+      "Q33: TRAVEL_TIMEOUT = 15 s",
+      "Q38: I_DoorLockClosedOk contact = NC",
+      "Q44: 互鎖 上下行命令互斥 已確認",
+      "Q45: 互鎖 開關門命令互斥 已確認",
+      "Q46: 互鎖 門鎖未閉合時禁止運行及釋放煞車 已確認",
+      "Q47: 互鎖 超載時禁止關門 已確認",
+      "Q48: 層門與轎門安全鎖閉 responsibility = plc_backup",
+      "Q49: 井道上下極限保護 responsibility = plc_backup"
+    ],
+    "not_applied": [
+      {
+        "id": "Q15",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q16",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q17",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q18",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q19",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q20",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q21",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q22",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q23",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q24",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q25",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q26",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q27",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q28",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q29",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q30",
+        "msg": "沒有回答回差(例:20 %,回差 5;不需要就寫「沒有回差」)"
+      },
+      {
+        "id": "Q34",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q35",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q36",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q37",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q39",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q40",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q41",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q42",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      },
+      {
+        "id": "Q43",
+        "msg": "看不懂這個回答;請寫接點型式、TRUE 代表什麼、斷線讀值、安全等級(例:NC,TRUE=未按下,斷線 FALSE,hardwired)"
+      }
+    ],
+    "kept": []
+  },
+  "signoff": {
+    "by": "Daily Automation QA",
+    "date": "2027-01-02",
+    "hash": "65cb30713518c505"
+  }
+}

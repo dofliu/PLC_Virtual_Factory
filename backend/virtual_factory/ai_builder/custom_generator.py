@@ -227,8 +227,13 @@ def _extract_st_block(text: str, parsed_json: dict[str, Any]) -> str:
 
 
 def _check_st_anti_patterns(st_code: str) -> list[str]:
-    """Static guard against classic PLC state-machine traps (e.g. shared TON across adjacent states)."""
+    """Static guard against classic PLC state-machine traps (e.g. shared TON across adjacent states or no-op stubs)."""
+    from ..spec_studio.spec_service import check_st_non_stub
+
     errs: list[str] = []
+    stub_err = check_st_non_stub(st_code)
+    if stub_err:
+        errs.append(stub_err)
     # Match FB calls like `tStep(IN := ..., PT := ...);`
     for m in re.finditer(r"(\w+)\s*\(\s*IN\s*:=\s*(.*?)\s*,\s*PT\s*:=", st_code, re.DOTALL | re.IGNORECASE):
         fb_name, in_expr = m.group(1), m.group(2)
@@ -495,10 +500,15 @@ def _verify_stage2(
         state_visit_counts: dict[str, int] = {}
         recent_carrying: list[bool] = []
         empty_place_entries = 0
+        sample_inputs_t10: dict[str, Any] = {}
+        sample_outputs_t10: dict[str, Any] = {}
 
         if not errors:
             for step_idx in range(1, 601):
                 st = runner.tick(scale_int)
+                if step_idx == 10:
+                    sample_inputs_t10 = dict(st.plc.inputs)
+                    sample_outputs_t10 = dict(st.plc.outputs)
                 cur_state = st.plc.state_label
                 seen_states.add(cur_state)
                 custom_now = st.world.custom
@@ -558,8 +568,12 @@ def _verify_stage2(
 
         if not errors:
             if len(seen_states) < 2:
+                false_bool_in = [k for k, v in sample_inputs_t10.items() if v is False]
+                num_in = {k: v for k, v in sample_inputs_t10.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+                true_out = [k for k, v in sample_outputs_t10.items() if v is True]
                 errors.append(
                     f"按下 START 後連續運行 600 ticks (12s) 狀態始終停留在 `{init_label}` 未進入自動循環，請檢查 I_StartPB / I_StopOk / I_EStopOk 或開機互鎖條件。"
+                    f" (tick 10 時為 FALSE 的輸入={false_bool_in}, 數值輸入={num_in}, 為 TRUE 的輸出={true_out})"
                 )
             else:
                 dead_acts = [tag for tag, cnt in actuator_active_ticks.items() if cnt < 4]
@@ -799,6 +813,8 @@ class CustomPhysicsScene(DynamicCustomScene):
 4. **重要時序規範**：物理引擎每 20ms 推進一次（每 tick 跑 2 個 10ms PLC scan），**切勿**將物理循環重置/批次交接綁定在僅維持 1 個 scan (10ms) 的單掃描脈衝輸出上（可能被 20ms 採樣漏接），請直接依據實體機構歸位與工件狀態（或累計計數器遞增）完成交接！
 5. 所有類比/位置數值請用 `round(..., 2)` 並限定在合理物理範圍內。
 6. **感測器與物理交接門檻一致原則**：當感測器觸發到位停止（例如 `conv_box_pos >= 0.95`）時，物理取料/放料判定門檻必須 **<= 該感測器門檻**（嚴禁出現感測器 `0.95` 停車、但取料判定要求 `>= 0.99` 導致第 2 輪起永遠空車空跑的錯誤！），且每完成一次實體工件搬運或加工必須正確更新儲位/工件狀態並遞增 `self._completed_count`。
+7. **NC 安全與到位條件初始化**：所有 `contact="NC"` 的輸入（如急停 `I_EStopOk`、停止 `I_StopOk`、門鎖連鎖 `I_DoorLockClosedOk`、極限開關 `I_OvertravelOk`）於正常待機 `reset_plant()` 必須讀回安全常態值（使 PLC 端收到 `TRUE`）；且若控制程式含樓層/工站自動巡迴模式，請確保僅按下 `I_StartPB` 即可自動依序推進，無須額外人工呼叫按鈕。
+8. **機構行程速度合理性**：門機開關、升降平台、氣缸伸縮等動作行程應設計為 `0.6s ~ 1.5s`（約 `30 ~ 75` ticks），切勿在 `1~2 ticks` 內瞬間到位，確保各致動器輸出訊號可完整執行並通過閉環稽核。
 """
 
 
@@ -894,6 +910,7 @@ def generate_custom_production_line(
             ck_errs = [i for i in ck_issues if i["severity"] == "error"]
             if ck_errs:
                 import_errs.extend(f"L{e['line']}: {e['msg']}" for e in ck_errs[:6])
+        import_errs.extend(_check_st_anti_patterns(st_code))
         adp = DirectPLCAdapter()
         try:
             issues = adp.check(st_code, profile="iec")
@@ -967,7 +984,11 @@ def generate_custom_production_line(
             adp = DirectPLCAdapter()
             try:
                 issues = adp.check(st_code, profile="iec")
-                errs = [i for i in issues if i.severity == "error"]
+                errs = [
+                    i
+                    for i in issues
+                    if i.severity == "error" or ("always FALSE" in str(i.msg) or "永遠為 FALSE" in str(i.msg))
+                ]
                 if errs:
                     st_errors = [f"Line {e.line}: {e.msg}" for e in errs[:8]]
                     continue

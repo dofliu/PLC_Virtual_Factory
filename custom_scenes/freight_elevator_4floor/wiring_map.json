@@ -1,0 +1,236 @@
+{
+  "scene_id": "freight_elevator_4floor",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "plc_tag": "I_StartPB",
+      "plant_signal": "panel.start_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "啟動按鈕"
+    },
+    {
+      "plc_tag": "I_StopOk",
+      "plant_signal": "panel.stop_pb_pressed",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.1",
+      "contact": "NC",
+      "invert": true,
+      "description": "停止按鈕"
+    },
+    {
+      "plc_tag": "I_ResetPB",
+      "plant_signal": "panel.reset_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "復歸按鈕"
+    },
+    {
+      "plc_tag": "I_EStopOk",
+      "plant_signal": "panel.estop_latched",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.3",
+      "contact": "NC",
+      "invert": true,
+      "description": "急停安全迴路回授"
+    },
+    {
+      "plc_tag": "I_DoorLockClosedOk",
+      "plant_signal": "sensor.door_lock_open",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.4",
+      "contact": "NC",
+      "invert": true,
+      "description": "層門／轎門安全鎖閉連鎖（門鎖開啟時 PLC 輸入為 FALSE）"
+    },
+    {
+      "plc_tag": "I_OvertravelOk",
+      "plant_signal": "fault.fault_overtravel",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.5",
+      "contact": "NC",
+      "invert": true,
+      "description": "井道上下極限保護"
+    },
+    {
+      "plc_tag": "I_CallF1PB",
+      "plant_signal": "sensor.call_f1_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "一樓呼叫按鈕"
+    },
+    {
+      "plc_tag": "I_CallF2PB",
+      "plant_signal": "sensor.call_f2_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "二樓呼叫按鈕"
+    },
+    {
+      "plc_tag": "I_CallF3PB",
+      "plant_signal": "sensor.call_f3_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "三樓呼叫按鈕"
+    },
+    {
+      "plc_tag": "I_CallF4PB",
+      "plant_signal": "sensor.call_f4_pb",
+      "direction": "plant_to_plc",
+      "data_type": "BOOL",
+      "address": "%I1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "四樓呼叫按鈕"
+    },
+    {
+      "plc_tag": "AI_CarLoadKg",
+      "plant_signal": "sensor.car_load_kg",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW112",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "轎廂載重 4-20 mA，0–2500 kg"
+    },
+    {
+      "plc_tag": "AI_CarHeightM",
+      "plant_signal": "sensor.car_height_m",
+      "direction": "plant_to_plc",
+      "data_type": "REAL",
+      "address": "%IW114",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "井道絕對高度 4-20 mA，0–12 m"
+    },
+    {
+      "plc_tag": "Q_MotorUp",
+      "plant_signal": "actuator.motor_up",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "上行接觸器"
+    },
+    {
+      "plc_tag": "Q_MotorDown",
+      "plant_signal": "actuator.motor_down",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "下行接觸器"
+    },
+    {
+      "plc_tag": "Q_BrakeRelease",
+      "plant_signal": "actuator.brake_release",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.2",
+      "contact": "NO",
+      "invert": false,
+      "description": "機械煞車釋放"
+    },
+    {
+      "plc_tag": "Q_DoorCloseCmd",
+      "plant_signal": "actuator.door_close",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.3",
+      "contact": "NO",
+      "invert": false,
+      "description": "自動關門"
+    },
+    {
+      "plc_tag": "Q_DoorOpenCmd",
+      "plant_signal": "actuator.door_open",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.4",
+      "contact": "NO",
+      "invert": false,
+      "description": "自動開門"
+    },
+    {
+      "plc_tag": "Q_OverloadBuzzer",
+      "plant_signal": "actuator.overload_buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.5",
+      "contact": "NO",
+      "invert": false,
+      "description": "超載蜂鳴器"
+    },
+    {
+      "plc_tag": "Q_TowerGreen",
+      "plant_signal": "tower.green",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.6",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈綠燈"
+    },
+    {
+      "plc_tag": "Q_TowerYellow",
+      "plant_signal": "tower.yellow",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q0.7",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈黃燈"
+    },
+    {
+      "plc_tag": "Q_TowerRed",
+      "plant_signal": "tower.red",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.0",
+      "contact": "NO",
+      "invert": false,
+      "description": "三色燈紅燈"
+    },
+    {
+      "plc_tag": "Q_Buzzer",
+      "plant_signal": "tower.buzzer",
+      "direction": "plc_to_plant",
+      "data_type": "BOOL",
+      "address": "%Q1.1",
+      "contact": "NO",
+      "invert": false,
+      "description": "警報蜂鳴器（ST 未指定位址，分配 %Q1.1）"
+    },
+    {
+      "plc_tag": "AQ_DriveSpeedPct",
+      "plant_signal": "actuator.drive_speed_pct",
+      "direction": "plc_to_plant",
+      "data_type": "REAL",
+      "address": "%QW128",
+      "contact": "ANALOG",
+      "invert": false,
+      "description": "VFD 速度指令 4-20 mA，0–100 %"
+    }
+  ]
+}

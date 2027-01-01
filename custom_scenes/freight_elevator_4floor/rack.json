@@ -1,0 +1,66 @@
+{
+  "name": "FreightElevator4Floor 控制系統建議機架(E15 規劃,待確認)",
+  "cpu": "CPU 1214C DC/DC/DC",
+  "slots": {
+    "2": {
+      "model": "SM 1222 DQ16"
+    },
+    "3": {
+      "model": "SM 1231 AI4",
+      "analog": {
+        "AI.0": {
+          "range": "4-20mA",
+          "note": "轎廂底部荷重元的載重工程量，單位為 kg。",
+          "scale": [
+            0,
+            2500
+          ],
+          "unit": "kg"
+        },
+        "AI.1": {
+          "range": "4-20mA",
+          "note": "井道絕對高度編碼器的高度工程量，單位為 m。",
+          "scale": [
+            0,
+            12
+          ],
+          "unit": "m"
+        },
+        "AI.2": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        },
+        "AI.3": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        }
+      }
+    },
+    "4": {
+      "model": "SM 1232 AQ4",
+      "analog": {
+        "AQ.0": {
+          "range": "4-20mA",
+          "note": "變頻器速度工程量指令，單位為百分比。",
+          "scale": [
+            0,
+            100
+          ],
+          "unit": "%"
+        },
+        "AQ.1": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        },
+        "AQ.2": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        },
+        "AQ.3": {
+          "range": "4-20mA",
+          "note": "量程待確認"
+        }
+      }
+    }
+  }
+}

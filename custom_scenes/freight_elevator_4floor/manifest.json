@@ -1,0 +1,438 @@
+{
+  "scene_name": "CELL-AI · 四層貨梯載重門禁互鎖工作站",
+  "description": "F1–F4（0/3/6/9 m）貨棧板自動巡迴與呼叫插隊，含載重、門鎖、超程互鎖及 VFD 兩段速平層。【TBD 請業主確認】各層開門停留時間（暫定 1.5 s，是否各層不同？）、關門到位時間（暫定 1.2 s）、單趟運行逾時（暫定 15 s）各應為多少？機架沿用已鎖定的 4 模組配置（含 SM 1232 AQ4），超出本場景清單的 3 模組與型號限制，下單前須確認。",
+  "rack_modules": [
+    {
+      "slot": 1,
+      "model": "CPU 1214C DC/DC/DC",
+      "role": "cpu",
+      "label": "CPU 內建 · CPU 1214C DC/DC/DC"
+    },
+    {
+      "slot": 2,
+      "model": "SM 1222 DQ16",
+      "role": "dq",
+      "label": "插槽 2 · SM 1222 DQ16"
+    },
+    {
+      "slot": 3,
+      "model": "SM 1231 AI4",
+      "role": "ai",
+      "label": "插槽 3 · SM 1231 AI4"
+    },
+    {
+      "slot": 4,
+      "model": "SM 1232 AQ4",
+      "role": "aq",
+      "label": "插槽 4 · SM 1232 AQ4"
+    }
+  ],
+  "faults": [
+    {
+      "id": "fault_overtravel",
+      "label": "井道上下極限超程",
+      "description": "極限迴路斷開，切斷動力並跳脫 ALARM（警報碼 2）",
+      "category": "electrical"
+    },
+    {
+      "id": "fault_sensor_range",
+      "label": "載重或高度訊號超量程",
+      "description": "荷重元或高度編碼器數值超出有效範圍（警報碼 3）",
+      "category": "sensor"
+    },
+    {
+      "id": "fault_door_lock_open",
+      "label": "行走中門鎖失效",
+      "description": "轎廂移動時門鎖連鎖斷開，立即停車（警報碼 4）",
+      "category": "electrical"
+    },
+    {
+      "id": "fault_door_close_jam",
+      "label": "關門逾時",
+      "description": "關門指令超時仍未取得門鎖閉合訊號（警報碼 5）",
+      "category": "mechanical"
+    },
+    {
+      "id": "fault_travel_stall",
+      "label": "運行逾時",
+      "description": "單趟行走超過看門狗時間仍未到達目標樓層（警報碼 6）",
+      "category": "mechanical"
+    },
+    {
+      "id": "fault_leveling_error",
+      "label": "平層誤差超限",
+      "description": "煞車停妥後高度偏差大於 ±0.08 m（警報碼 7）",
+      "category": "mechanical"
+    }
+  ],
+  "state_labels": {
+    "0": "IDLE (待機)",
+    "10": "DOOR_CLOSING (關門鎖閉)",
+    "20": "MOVING_UP (上行)",
+    "30": "MOVING_DOWN (下行)",
+    "40": "LEVELING_BRAKE (平層煞車)",
+    "50": "DOOR_OPENING (開門)",
+    "60": "UNLOAD_DWELL (卸貨停留)",
+    "90": "ALARM (異常警報)"
+  },
+  "alarm_texts": {
+    "0": "正常",
+    "1": "急停觸發 (E-Stop)",
+    "2": "井道極限超程",
+    "3": "載重或高度訊號超量程",
+    "4": "行走中門鎖失效",
+    "5": "關門逾時",
+    "6": "單趟運行逾時",
+    "7": "平層誤差超限",
+    "8": "狀態機異常"
+  },
+  "hud_metrics": [
+    {
+      "label": "運輸趟次",
+      "key": "C_TripCount",
+      "source": "plc",
+      "unit": "趟",
+      "sub": "確認到層累計"
+    },
+    {
+      "label": "轎廂高度",
+      "key": "AI_CarHeightM",
+      "source": "plc",
+      "unit": "m",
+      "sub": "井道絕對編碼器"
+    },
+    {
+      "label": "轎廂載重",
+      "key": "AI_CarLoadKg",
+      "source": "plc",
+      "unit": "kg",
+      "sub": "超載門檻 2000 kg"
+    },
+    {
+      "label": "目標樓層",
+      "key": "targetFloor",
+      "source": "plc",
+      "unit": "F",
+      "sub": "呼叫優先／循序巡迴"
+    },
+    {
+      "label": "VFD 速度指令",
+      "key": "AQ_DriveSpeedPct",
+      "source": "plc",
+      "unit": "%",
+      "sub": "巡航 85 / 平層 20"
+    }
+  ],
+  "quick_actions": [
+    {
+      "action": "feed_part",
+      "label": "+ 裝載貨棧板",
+      "style": "metal"
+    },
+    {
+      "action": "clear_output",
+      "label": "卸下貨棧板",
+      "style": "plastic"
+    }
+  ],
+  "device_bindings": [
+    {
+      "id": "control_panel",
+      "label": "操作盤與急停",
+      "category": "sensor",
+      "worldAnchor": [
+        -1.8,
+        1.2,
+        1.2
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "I_StartPB",
+        "I_StopOk",
+        "I_ResetPB",
+        "I_EStopOk"
+      ],
+      "internals": [
+        "state",
+        "AlarmCode"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.0",
+        "DI.1",
+        "DI.2",
+        "DI.3"
+      ],
+      "description": "啟動、停止、復歸與急停安全迴路回授"
+    },
+    {
+      "id": "hoist_drive",
+      "label": "曳引馬達與煞車",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        10.8,
+        -0.5
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Q_MotorUp",
+        "Q_MotorDown",
+        "Q_BrakeRelease",
+        "AQ_DriveSpeedPct"
+      ],
+      "internals": [
+        "state",
+        "targetFloor",
+        "slowOnly"
+      ],
+      "timers": [
+        "tTravelUp",
+        "tTravelDown",
+        "tStopSettle"
+      ],
+      "ledIds": [
+        "DQ.0",
+        "DQ.1",
+        "DQ.2",
+        "AQ.0"
+      ],
+      "description": "上下行接觸器、機械煞車與 VFD 速度控制"
+    },
+    {
+      "id": "car_door",
+      "label": "轎門與門鎖",
+      "category": "actuator",
+      "worldAnchor": [
+        0.0,
+        1.1,
+        1.0
+      ],
+      "highlightRadius": 0.5,
+      "tags": [
+        "Q_DoorCloseCmd",
+        "Q_DoorOpenCmd",
+        "I_DoorLockClosedOk"
+      ],
+      "internals": [
+        "state",
+        "stopPending"
+      ],
+      "timers": [
+        "tDoorClose",
+        "tDoorOpen",
+        "tUnloadDwell"
+      ],
+      "ledIds": [
+        "DQ.3",
+        "DQ.4",
+        "DI.4"
+      ],
+      "description": "自動開關門與層門／轎門鎖閉連鎖"
+    },
+    {
+      "id": "car_load_cell",
+      "label": "轎底荷重元",
+      "category": "sensor",
+      "worldAnchor": [
+        0.0,
+        0.05,
+        0.0
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "AI_CarLoadKg",
+        "Q_OverloadBuzzer"
+      ],
+      "internals": [
+        "overload",
+        "loadValid"
+      ],
+      "timers": [],
+      "ledIds": [
+        "AI.0",
+        "DQ.5"
+      ],
+      "description": "載重量測與超載蜂鳴"
+    },
+    {
+      "id": "shaft_encoder",
+      "label": "井道高度編碼器",
+      "category": "sensor",
+      "worldAnchor": [
+        1.3,
+        4.5,
+        -0.8
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "AI_CarHeightM"
+      ],
+      "internals": [
+        "currentFloor",
+        "targetHeight",
+        "heightValid"
+      ],
+      "timers": [],
+      "ledIds": [
+        "AI.1"
+      ],
+      "description": "絕對高度量測與四層平層判定"
+    },
+    {
+      "id": "overtravel_limit",
+      "label": "井道上下極限開關",
+      "category": "sensor",
+      "worldAnchor": [
+        1.3,
+        9.8,
+        -0.8
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "I_OvertravelOk"
+      ],
+      "internals": [
+        "AlarmCode"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.5"
+      ],
+      "description": "上下極限串聯安全迴路"
+    },
+    {
+      "id": "landing_call_buttons",
+      "label": "各樓層呼叫按鈕",
+      "category": "sensor",
+      "worldAnchor": [
+        1.5,
+        1.2,
+        1.1
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "I_CallF1PB",
+        "I_CallF2PB",
+        "I_CallF3PB",
+        "I_CallF4PB"
+      ],
+      "internals": [
+        "callF1",
+        "callF2",
+        "callF3",
+        "callF4"
+      ],
+      "timers": [],
+      "ledIds": [
+        "DI.6",
+        "DI.7",
+        "DI.8",
+        "DI.9"
+      ],
+      "description": "一至四樓呼叫鎖存"
+    },
+    {
+      "id": "tower_light",
+      "label": "三色燈塔與警報蜂鳴器",
+      "category": "actuator",
+      "worldAnchor": [
+        -1.8,
+        2.2,
+        1.2
+      ],
+      "highlightRadius": 0.34,
+      "tags": [
+        "Q_TowerGreen",
+        "Q_TowerYellow",
+        "Q_TowerRed",
+        "Q_Buzzer"
+      ],
+      "internals": [
+        "alarmActive",
+        "blink"
+      ],
+      "timers": [
+        "tBlink"
+      ],
+      "ledIds": [
+        "DQ.6",
+        "DQ.7",
+        "DQ.8",
+        "DQ.9"
+      ],
+      "description": "運轉、待機、警報狀態指示"
+    }
+  ],
+  "scene_id": "freight_elevator_4floor",
+  "rack_config": {
+    "name": "FreightElevator4Floor 控制系統建議機架(E15 規劃,待確認)",
+    "cpu": "CPU 1214C DC/DC/DC",
+    "slots": {
+      "2": {
+        "model": "SM 1222 DQ16"
+      },
+      "3": {
+        "model": "SM 1231 AI4",
+        "analog": {
+          "AI.0": {
+            "range": "4-20mA",
+            "note": "轎廂底部荷重元的載重工程量，單位為 kg。",
+            "scale": [
+              0,
+              2500
+            ],
+            "unit": "kg"
+          },
+          "AI.1": {
+            "range": "4-20mA",
+            "note": "井道絕對高度編碼器的高度工程量，單位為 m。",
+            "scale": [
+              0,
+              12
+            ],
+            "unit": "m"
+          },
+          "AI.2": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          },
+          "AI.3": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          }
+        }
+      },
+      "4": {
+        "model": "SM 1232 AQ4",
+        "analog": {
+          "AQ.0": {
+            "range": "4-20mA",
+            "note": "變頻器速度工程量指令，單位為百分比。",
+            "scale": [
+              0,
+              100
+            ],
+            "unit": "%"
+          },
+          "AQ.1": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          },
+          "AQ.2": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          },
+          "AQ.3": {
+            "range": "4-20mA",
+            "note": "量程待確認"
+          }
+        }
+      }
+    }
+  },
+  "scale_mode": "cell",
+  "created_by": "anthropic:claude-sonnet-5-6",
+  "recommended_time_scale": 4,
+  "estimated_cycle_s": 22.8
+}

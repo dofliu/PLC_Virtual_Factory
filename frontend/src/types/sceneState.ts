@@ -151,6 +151,10 @@ export interface HilStatusInfo {
   remote_alarm_code?: number | null;
   remote_cycle_count?: number | null;
   last_error: string | null;
+  security_policy?: string;
+  security_mode?: string;
+  auth_mode?: 'anonymous' | 'username';
+  username?: string;
 }
 
 export interface SimulationClockState {

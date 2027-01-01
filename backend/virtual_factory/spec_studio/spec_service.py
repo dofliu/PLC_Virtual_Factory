@@ -148,6 +148,46 @@ def load_spec_example(example_id: str) -> dict[str, Any]:
     }
 
 
+def check_st_non_stub(st_code: str) -> str | None:
+    """Detect no-op placeholder ST stubs where BOOL outputs are hardcoded FALSE without control logic."""
+    if not st_code or "PROGRAM" not in st_code.upper():
+        return None
+    stripped = re.sub(r"\(\*[\s\S]*?\*\)", "", st_code)
+    stripped = re.sub(r"//[^\n]*", "", stripped)
+    m_prog = re.search(r"\bPROGRAM\b[\s\S]*?\bEND_PROGRAM\b", stripped, re.IGNORECASE)
+    if not m_prog:
+        return None
+    prog = m_prog.group(0)
+    bool_outs: list[str] = []
+    for m_vo in re.finditer(r"\bVAR_OUTPUT\b([\s\S]*?)\bEND_VAR\b", prog, re.IGNORECASE):
+        for m_decl in re.finditer(
+            r"(?:^|;)\s*([A-Za-z_]\w*)(?:\s+AT\s+%[A-Z0-9.]+)?\s*:\s*BOOL\b",
+            m_vo.group(1),
+            re.MULTILINE | re.IGNORECASE,
+        ):
+            bool_outs.append(m_decl.group(1))
+    if len(bool_outs) < 2:
+        return None
+    last_ev = list(re.finditer(r"\bEND_VAR\b", prog, re.IGNORECASE))
+    body = prog[last_ev[-1].end() :] if last_ev else prog
+    body = re.sub(r"\bEND_PROGRAM\b", "", body, flags=re.IGNORECASE).strip()
+    has_branch = bool(re.search(r"\b(?:IF|CASE|ELSIF)\b", body, re.IGNORECASE))
+    out_set = {o.lower() for o in bool_outs}
+    has_active_assign = False
+    for m_asg in re.finditer(r"\b([A-Za-z_]\w*)\s*:=\s*([^;]+);", body):
+        lhs = m_asg.group(1).lower()
+        rhs = m_asg.group(2).strip().upper()
+        if lhs in out_set and rhs != "FALSE":
+            has_active_assign = True
+            break
+    if not has_branch or not has_active_assign:
+        return (
+            "偵測到空佔位 ST 程式（無 IF/CASE 狀態機控制或所有 BOOL 輸出皆固定為 FALSE）。"
+            "請依控制規格實作完整 CASE State OF 狀態機、TON 計時與致動器驅動邏輯。"
+        )
+    return None
+
+
 def _count_io(spec: dict[str, Any]) -> dict[str, int]:
     counts = {"DI": 0, "DQ": 0, "AI": 0, "AQ": 0}
     for u in spec.get("units") or []:
@@ -169,7 +209,7 @@ def _extract_analog_scale(text: str) -> tuple[list[float], str] | None:
         return None
     pattern = re.compile(
         r"(-?\d+(?:\.\d+)?)\s*(?:\.\.|…|–|—|~|～|-|to)\s*\+?(-?\d+(?:\.\d+)?)\s*"
-        r"(mS/cm|µS/cm|uS/cm|W/m²|W/m2|m³/h|L/min|m/s|°C|degC|deg|°|bar|mbar|kPa|MPa|psi|rpm|RPM|lux|MW|kW|W|Hz|mA|mV|ppm|pH|%|mm|cm|m|A|V|K)?(?![A-Za-z0-9_/])",
+        r"(mS/cm|µS/cm|uS/cm|W/m²|W/m2|m³/h|L/min|m/s|°C|degC|deg|°|bar|mbar|kPa|MPa|psi|rpm|RPM|lux|MW|kW|W|Hz|mA|mV|ppm|pH|kg|kN|Nm|%|mm|cm|m|A|V|K|N|t|g)?(?![A-Za-z0-9_/])",
         re.IGNORECASE,
     )
     for m in pattern.finditer(text):
@@ -522,6 +562,19 @@ def compute_spec_time_scale(
                 if 0.0 < val <= 3600.0:
                     dwell_sum_s += val
 
+    multi_stop_count = 0
+    if control_spec:
+        for u in control_spec.get("units") or []:
+            floor_sps = [
+                sp for sp in (u.get("setpoints") or [])
+                if re.match(r"^(?:F\d+|FLOOR_?\d+|LEVEL_F\d+|STATION_?\d+)(?:_|$)", str(sp.get("name") or "").strip(), re.IGNORECASE)
+            ]
+            if len(floor_sps) >= 3:
+                multi_stop_count = max(multi_stop_count, min(8, len(floor_sps)))
+
+    if dwell_sum_s > 0.0 and multi_stop_count >= 3 and dwell_sum_s < 10.0:
+        dwell_sum_s = dwell_sum_s * multi_stop_count + multi_stop_count * 3.0
+
     estimated_cycle_s = round(max(dwell_sum_s, fallback_timeout_s * 0.6), 2)
     if estimated_cycle_s <= target_window_s:
         scale = 1.0
@@ -565,26 +618,27 @@ def validate_spec(spec_input: dict[str, Any] | str) -> dict[str, Any]:
         }
     except Exception:
         analog_scales_map = {}
-    if not analog_scales_map:
-        try:
-            from ..plc_adapter.hw_bridge import parse_plc_st_auto_rack
+    try:
+        from ..plc_adapter.hw_bridge import parse_plc_st_auto_rack
 
-            parsed_rk = parse_plc_st_auto_rack(rec_rack)
-            for addr, meta in parsed_rk.analog_by_addr.items():
-                sc = meta.get("scale")
-                if isinstance(sc, list) and len(sc) == 2:
-                    ch_obj = parsed_rk.get_channel(addr)
-                    r0, r1 = (ch_obj.r0, ch_obj.r1) if ch_obj is not None else (0, 27648)
-                    eng_unit = (ch_obj.unit if ch_obj is not None else "") or str(meta.get("scale_unit") or "")
-                    analog_scales_map[addr] = {
-                        "raw_min": r0,
-                        "raw_max": r1,
-                        "eng_min": sc[0],
-                        "eng_max": sc[1],
-                        "unit": eng_unit,
-                    }
-        except Exception:
-            pass
+        parsed_rk = parse_plc_st_auto_rack(rec_rack)
+        for addr, meta in parsed_rk.analog_by_addr.items():
+            if addr in analog_scales_map:
+                continue
+            sc = meta.get("scale")
+            if isinstance(sc, list) and len(sc) == 2:
+                ch_obj = parsed_rk.get_channel(addr)
+                r0, r1 = (ch_obj.r0, ch_obj.r1) if ch_obj is not None else (0, 27648)
+                eng_unit = (ch_obj.unit if ch_obj is not None else "") or str(meta.get("scale_unit") or "")
+                analog_scales_map[addr] = {
+                    "raw_min": r0,
+                    "raw_max": r1,
+                    "eng_min": sc[0],
+                    "eng_max": sc[1],
+                    "unit": eng_unit,
+                }
+    except Exception:
+        pass
     return {
         "spec": spec,
         "spec_hash": sp.spec_hash(spec),
@@ -716,15 +770,34 @@ def check_st_against_spec(
     ):
         consolidated = _consolidate_spec_for_single_program(spec)
         spec_issues = sp.check_program(consolidated, st_code, unit=None)
+
+    # Identify REAL/LREAL engineering-unit analog inputs (Virtual Factory passes engineering float directly, not 0..27648 raw)
+    real_ai_tags: set[str] = set()
+    for u in spec.get("units") or []:
+        for r in u.get("io") or []:
+            if str(r.get("type") or "").upper() in ("REAL", "LREAL") and str(r.get("direction") or "").upper() in ("IN", "INPUT"):
+                nm = str(r.get("name") or "").strip()
+                if nm:
+                    real_ai_tags.add(nm)
+    for m_real in re.finditer(r"^\s*([A-Za-z_]\w*)\s*:\s*(?:REAL|LREAL)\b", st_code, re.MULTILINE | re.IGNORECASE):
+        real_ai_tags.add(m_real.group(1))
+
+    filtered_spec_issues = []
+    for i in spec_issues:
+        msg_str = str(getattr(i, "msg", ""))
+        if "是類比模組的原始值" in msg_str and any(f": {tag} 是類比模組的原始值" in msg_str for tag in real_ai_tags):
+            continue
+        filtered_spec_issues.append(i)
+
     all_issues = [
         {
             "severity": str(getattr(i, "severity", "error")),
             "line": int(getattr(i, "line", 0) or 0),
             "msg": str(getattr(i, "msg", "")),
-            "source": "spec" if str(getattr(i, "msg", "")).startswith("spec:") else "checker",
+            "source": "spec" if str(getattr(i, "msg", "")).startswith("spec") else "checker",
             "feedback": bool(getattr(i, "feedback", False)),
         }
-        for i in (*syntax_issues, *spec_issues)
+        for i in (*syntax_issues, *filtered_spec_issues)
     ]
     errors = [i for i in all_issues if i["severity"] == "error"]
     warnings = [i for i in all_issues if i["severity"] == "warning"]

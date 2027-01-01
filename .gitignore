@@ -16,6 +16,7 @@ npm-debug.log*
 
 # Local tools & caches
 .deepeval/
+.opcua_certs/
 .env
 .env.local
 *.log

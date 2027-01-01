@@ -20,6 +20,7 @@ from .spec_service import (
     _ensure_plc_st_importable,
     apply_spec_header,
     check_st_against_spec,
+    check_st_non_stub,
     recommend_rack_from_spec,
     spec_to_prompt_block,
     validate_spec,
@@ -46,6 +47,7 @@ class _SpecDraftLLMBridge:
         self._max_tokens = max_tokens
         self._temperature = temperature
         self.elapsed_s = 0.0
+        self.retry_log: list[dict[str, Any]] = []
 
     def complete(self, system: str, user: str) -> str:
         if self.name == "mock":
@@ -72,6 +74,8 @@ class _SpecDraftLLMBridge:
             self.name = resp.provider
             self.model = resp.model
             self.elapsed_s += resp.elapsed_s
+            if getattr(resp, "retries", None):
+                self.retry_log.extend(resp.retries)
             last_text = resp.text
             try:
                 parsed = _extract_json(last_text)
@@ -171,12 +175,13 @@ _ST_FROM_SPEC_SYSTEM = """你是資深 Siemens S7-1200 / IEC 61131-3 ST 工程�
 
 強制規則：
 1. 只輸出一個 ```st ... ``` 程式碼區塊，必須包含 `PROGRAM <UnitName> ... END_PROGRAM`。
-2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單：`direction=IN`（包含 `%IW` 類比輸入）一律宣告於 `VAR_INPUT`，`direction=OUT` 一律宣告於 `VAR_OUTPUT`，不可降格為區域 `VAR`。若規格中某點位型別為 `REAL`（32-bit）而機架配置為 16-bit `%IW`/`%QW` 位址，請保留 `REAL` 型別於 `VAR_INPUT`/`VAR_OUTPUT` 並**省略 `AT %IW`/`AT %QW`**（不可寫 `REAL AT %IW112`）。
+2. **所有 I/O 變數名稱、型別、方向與 AT 位址**必須 100% 符合規格 `io` 清單：`direction=IN`（包含 `%IW` 類比輸入）一律宣告於 `VAR_INPUT`，`direction=OUT` 一律宣告於 `VAR_OUTPUT`，不可降格為區域 `VAR`。若規格中某點位型別為 `REAL`（32-bit）而機架配置為 16-bit `%IW`/`%QW` 位址，請保留 `REAL` 型別於 `VAR_INPUT`/`VAR_OUTPUT` 並**省略 `AT %IW`/`AT %QW`**（不可寫 `REAL AT %IW112`）。**重要：凡宣告為 `REAL` 型別的類比輸入/輸出，主機已直接傳遞物理工程量（如 `kg`、`m`、`°C`、`bar`、`%`），ST 程式必須直接使用該工程數值比較與輸出，嚴禁再乘/除以 `27648.0` 做二次縮放！（僅 `INT` 型別才使用 `0..27648` 原始計數）**。
 3. **所有 setpoints / timeouts** 必須宣告為 `VAR CONSTANT` 並使用規格確切數值（若標為 TBD，使用保守安全預設值並於註解註記 `TBD`，切勿在 `(* ... *)` 內再寫入 `(* TBD *)`）。
 4. **接點極性絕對不可寫反**：NC 接點（如 `I_EStopOk`, `I_StopOk`, `overflow_ok`）為 `FALSE` 時代表觸發/斷線/停機；運轉自保持條件寫 `AND I_EStopOk`，停止分支寫 `IF NOT I_EStopOk THEN ...`。
 5. 每個獨立延時步驟必須使用獨立的 `TON` 實例，且**所有 `TON` / `CTU` / `R_TRIG` 呼叫必須放在 `IF`/`CASE` 分支之外**（確保每掃描週期都被執行，避免 `safety:` 警告）。
 6. 禁止對 `safety=hardwired` 的輸出寫入。
 7. 檔頭附上精簡的 `(* ASSUMPTIONS: ... *)` 註解區塊；**嚴禁使用巢狀 `(* (* ... *) *)` 註解或未加註解的純文字（例如 `spec:`），所有程式區段均須符合 IEC 61131-3 語法**。
+8. **嚴禁輸出僅將所有輸出設為 `FALSE` 的「離線佔位」空程式，亦嚴禁宣告永遠為 `FALSE` 且無任何程式賦值的虛設許可變數（如 `SimDriveReady := FALSE`、`SimFeedbackValid := FALSE`）**：本程式將直接用於 PLC_Virtual_Factory 3D 虛擬試車閉環模擬！即使規格尚有未填寫的文字問題，亦必須依 `sequences` 完整實作 `state : INT`（`0=IDLE`、`10..=運行階段`、`90=ALARM`）`CASE state OF` 狀態機、獨立 `TON` 計時與所有致動器控制，並於 `(* ASSUMPTIONS: ... *)` 標註工程假設。
 """
 
 
@@ -292,6 +297,7 @@ def draft_spec_from_requirement(
     spec, reverted = sd.draft(adapter, req_clean)
     result = validate_spec(spec)
     result["reverted"] = reverted
+    result["retries"] = list(adapter.retry_log)
     result["provider"] = adapter.name
     result["model"] = adapter.model
     result["elapsed_s"] = round(adapter.elapsed_s, 2)
@@ -347,6 +353,7 @@ def refine_spec_with_answers(
     result = validate_spec(refined_spec)
     result["reverted"] = reverted
     result["applied"] = applied
+    result["retries"] = list(adapter.retry_log) if adapter else []
     result["provider"] = adapter.name if adapter else "deterministic"
     result["model"] = adapter.model if adapter else "apply_answers"
     result["elapsed_s"] = round(adapter.elapsed_s, 2) if adapter else 0.01
@@ -375,6 +382,7 @@ def generate_st_from_spec(
     actual_model = model
     actual_provider = provider
     repairs = 0
+    retries: list[dict[str, Any]] = []
 
     for attempt in range(max_repairs + 1):
         prompt = base_prompt
@@ -402,8 +410,41 @@ def generate_st_from_spec(
         )
         actual_model = resp.model
         actual_provider = resp.provider
+        if getattr(resp, "retries", None):
+            retries.extend(resp.retries)
         last_code = _extract_st(resp.text)
         last_check = check_st_against_spec(spec, last_code, unit_name=unit_name, profile=profile)
+        if "PROGRAM" not in last_code.upper() or "END_PROGRAM" not in last_code.upper():
+            issues = list(last_check.get("issues") or [])
+            issues.insert(
+                0,
+                {
+                    "severity": "error",
+                    "line": 1,
+                    "source": "liveness",
+                    "msg": "未輸出 `PROGRAM ... END_PROGRAM`（禁止僅輸出註解或拒絕實作；本系統為虛擬試車模擬平台，請立即輸出完整可執行的 ST 狀態機程式）。",
+                    "feedback": True,
+                },
+            )
+            last_check["issues"] = issues
+            last_check["error_count"] = int(last_check.get("error_count") or 0) + 1
+            last_check["ok"] = False
+        # Promote QA1 unwritten-BOOL-always-FALSE warnings to errors so deadlocked Sim* stubs are repaired
+        for iss in last_check.get("issues") or []:
+            msg_s = str(iss.get("msg") or "")
+            if iss.get("severity") != "error" and ("always FALSE" in msg_s or "永遠為 FALSE" in msg_s):
+                iss["severity"] = "error"
+        recounted_errs = sum(1 for iss in (last_check.get("issues") or []) if iss.get("severity") == "error")
+        last_check["error_count"] = recounted_errs
+        last_check["warning_count"] = len(last_check.get("issues") or []) - recounted_errs
+        last_check["ok"] = recounted_errs == 0
+        stub_err = check_st_non_stub(last_code)
+        if stub_err:
+            issues = list(last_check.get("issues") or [])
+            issues.insert(0, {"severity": "error", "line": 1, "source": "liveness", "msg": stub_err, "feedback": True})
+            last_check["issues"] = issues
+            last_check["error_count"] = int(last_check.get("error_count") or 0) + 1
+            last_check["ok"] = False
         if last_check["ok"]:
             last_code = apply_spec_header(last_code, spec, unit_name)
             last_check = check_st_against_spec(spec, last_code, unit_name=unit_name, profile=profile)
@@ -424,6 +465,7 @@ def generate_st_from_spec(
         "st_code": last_code,
         "check": last_check,
         "repairs": repairs,
+        "retries": retries,
         "provider": actual_provider,
         "model": actual_model,
         "recommended_rack": recommend_rack_from_spec(spec),

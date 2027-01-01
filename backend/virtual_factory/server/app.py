@@ -135,12 +135,23 @@ class AdapterSwitchRequest(BaseModel):
     modbus_unit_id: int = Field(default=1, ge=0, le=255)
     opcua_endpoint: str = "opc.tcp://127.0.0.1:4840"
     opcua_ns: int = Field(default=3, ge=1, le=255)
+    opcua_security_policy: str = "None"
+    opcua_security_mode: str = "None"
+    opcua_username: str = ""
+    opcua_password: str = ""
+    opcua_client_cert: str = ""
+    opcua_client_key: str = ""
+    opcua_server_cert: str = ""
     hil_mode: str = "control"
 
 
 class HilGatewayStartRequest(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=0, ge=0, le=65535)
+    security_policy: str = "None"
+    security_mode: str = "None"
+    username: str = ""
+    password: str = ""
 
 
 class SceneSwitchRequest(BaseModel):
@@ -828,21 +839,37 @@ def create_app(
     async def api_hil_opcua_gateway_start(req: HilGatewayStartRequest) -> dict[str, Any]:
         """Launch or reload the built-in VirtualPLC OPC UA Server Gateway for local HIL testing."""
         ogw = opcua_gateway_holder["gw"]
+        req_pol = (req.security_policy or "None").strip()
+        req_mode = (req.security_mode or ("None" if req_pol == "None" else "SignAndEncrypt")).strip()
+        req_user = (req.username or "").strip()
         if ogw is not None:
-            ogw.reload(runner.st_code, runner.wiring_map, runner.scene.scene_id)
-        else:
-            try:
-                ogw = VirtualPLCOpcUaGateway(
-                    st_code=runner.st_code,
-                    wiring_map=runner.wiring_map,
-                    scene_id=runner.scene.scene_id,
-                    host=req.host,
-                    port=req.port,
-                    scan_ms=runner.scan_ms,
-                )
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"啟動測試 OPC UA 閘道失敗: {exc}") from exc
-            opcua_gateway_holder["gw"] = ogw
+            same_sec = (
+                ogw.security_policy.lower() == req_pol.lower()
+                and ogw.security_mode.lower() == req_mode.lower()
+                and ogw.username == req_user
+                and ogw._password == (req.password or "")
+            )
+            if same_sec:
+                ogw.reload(runner.st_code, runner.wiring_map, runner.scene.scene_id)
+                return {"ok": True, "gateway": ogw.status()}
+            ogw.close()
+            opcua_gateway_holder["gw"] = None
+        try:
+            ogw = VirtualPLCOpcUaGateway(
+                st_code=runner.st_code,
+                wiring_map=runner.wiring_map,
+                scene_id=runner.scene.scene_id,
+                host=req.host,
+                port=req.port,
+                scan_ms=runner.scan_ms,
+                security_policy=req_pol,
+                security_mode=req_mode,
+                username=req_user,
+                password=req.password or "",
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"啟動測試 OPC UA 閘道失敗: {exc}") from exc
+        opcua_gateway_holder["gw"] = ogw
         return {"ok": True, "gateway": ogw.status()}
 
     @app.post("/api/hil/opcua_gateway/stop")
@@ -1163,6 +1190,13 @@ def create_app(
                 modbus_unit_id=req.modbus_unit_id,
                 opcua_endpoint=req.opcua_endpoint,
                 opcua_ns=req.opcua_ns,
+                opcua_security_policy=req.opcua_security_policy,
+                opcua_security_mode=req.opcua_security_mode,
+                opcua_username=req.opcua_username,
+                opcua_password=req.opcua_password,
+                opcua_client_cert=req.opcua_client_cert,
+                opcua_client_key=req.opcua_client_key,
+                opcua_server_cert=req.opcua_server_cert,
                 hil_mode=req.hil_mode,
             )
         except PLCAdapterError as exc:

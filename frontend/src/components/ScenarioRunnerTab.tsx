@@ -3,9 +3,16 @@ import React, { useEffect, useState } from 'react';
 interface ScenarioRunnerTabProps {
   stCode: string;
   derivedSkeleton?: Record<string, unknown> | null;
+  contextSignature?: string;
+  onScenarioResult?: (payload: { result: any; stCode: string; signature: string }) => void;
 }
 
-export const ScenarioRunnerTab: React.FC<ScenarioRunnerTabProps> = ({ stCode, derivedSkeleton }) => {
+export const ScenarioRunnerTab: React.FC<ScenarioRunnerTabProps> = ({
+  stCode,
+  derivedSkeleton,
+  contextSignature = '',
+  onScenarioResult,
+}) => {
   const [scenarioText, setScenarioText] = useState(
     JSON.stringify(
       {
@@ -49,6 +56,7 @@ export const ScenarioRunnerTab: React.FC<ScenarioRunnerTabProps> = ({ stCode, de
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || '情境執行失敗');
       setResult(d);
+      onScenarioResult?.({ result: d, stCode, signature: contextSignature });
     } catch (e: any) {
       setErr(e.message || String(e));
     } finally {

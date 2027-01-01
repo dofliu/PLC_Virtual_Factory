@@ -161,6 +161,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
   const [timeScalePlan, setTimeScalePlan] = useState<{ time_scale: number; estimated_cycle_s: number; reason: string } | null>(null);
   const [programIssues, setProgramIssues] = useState<SpecIssue[]>([]);
   const [programOk, setProgramOk] = useState<boolean | null>(null);
+  const [scenarioCheck, setScenarioCheck] = useState<{ result: any; stCode: string; signature: string } | null>(null);
 
   // Sign-off inputs
   const [signerName, setSignerName] = useState('');
@@ -346,8 +347,10 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
       setStCode('');
       setProgramIssues([]);
       setProgramOk(null);
+      setScenarioCheck(null);
       setTab('qa');
-      setSuccessMsg(`已產生規格草稿（完整度 ${d.percent}% · 耗時 ${d.elapsed_s}s）`);
+      const retryNote = Array.isArray(d.retries) && d.retries.length > 0 ? ` · 自動重試 ${d.retries.length} 次` : '';
+      setSuccessMsg(`已產生規格草稿（完整度 ${d.percent}% · 耗時 ${d.elapsed_s}s${retryNote}）`);
     } catch (e: any) {
       setErrorMsg(e.message || String(e));
     } finally {
@@ -380,8 +383,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
       applyCheckPayload(d);
       setRefineInstruction('');
       const rvCount = Array.isArray(d.reverted) ? d.reverted.length : 0;
+      const retryNote = Array.isArray(d.retries) && d.retries.length > 0 ? ` · 自動重試 ${d.retries.length} 次` : '';
       setSuccessMsg(
-        `規格已更新（完整度 ${d.percent}% · 耗時 ${d.elapsed_s}s${rvCount > 0 ? ` · 攔截 ${rvCount} 項無來源數值` : ''}）`
+        `規格已更新（完整度 ${d.percent}% · 耗時 ${d.elapsed_s}s${rvCount > 0 ? ` · 攔截 ${rvCount} 項無來源數值` : ''}${retryNote}）`
       );
     } catch (e: any) {
       setErrorMsg(e.message || String(e));
@@ -450,10 +454,11 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
       setProgramOk(Boolean(d.check?.ok));
       setProgramIssues(d.check?.issues ?? []);
       setTab('st');
+      const retryNote = Array.isArray(d.retries) && d.retries.length > 0 ? ` · 自動重試 ${d.retries.length} 次` : '';
       setSuccessMsg(
         d.check?.ok
-          ? `ST 產生並通過三重檢查（自動修復 ${d.repairs} 次）`
-          : `ST 已產生，但仍有 ${d.check?.error_count ?? 0} 個錯誤待修正`
+          ? `ST 產生並通過三重檢查（自動修復 ${d.repairs} 次${retryNote}）`
+          : `ST 已產生，但仍有 ${d.check?.error_count ?? 0} 個錯誤待修正${retryNote}`
       );
     } catch (e: any) {
       setErrorMsg(e.message || String(e));
@@ -744,6 +749,8 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               <ScenarioRunnerTab
                 stCode={stCode}
                 derivedSkeleton={artifacts?.scenario_skeleton ?? null}
+                contextSignature={`${specHash}:${JSON.stringify(analogScales)}`}
+                onScenarioResult={(payload) => setScenarioCheck(payload)}
               />
             ) : tab === 'workspace' ? (
               <MultiPOUWorkspaceTab
@@ -1086,6 +1093,36 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                       : `未通過：共 ${programIssues.filter((i) => i.severity === 'error').length} 個錯誤`}
                   </div>
                 )}
+
+                {(() => {
+                  const curSig = `${specHash}:${JSON.stringify(analogScales)}`;
+                  if (!scenarioCheck) {
+                    return (
+                      <div className="rail-sub" style={{ marginBottom: 8 }}>
+                        情境測試狀態：<span className="src-pill doc">尚未執行</span>（匯出前可至「情境與覆蓋率」頁籤驗證）
+                      </div>
+                    );
+                  }
+                  const isStale = scenarioCheck.stCode !== stCode || scenarioCheck.signature !== curSig;
+                  if (isStale) {
+                    return (
+                      <div className="rail-sub" style={{ marginBottom: 8, color: '#b45309' }}>
+                        情境測試狀態：<span className="src-pill tbd">已過期</span>（ST 程式或規格/機架量程已變更，建議重新執行）
+                      </div>
+                    );
+                  }
+                  const ok = Boolean(scenarioCheck.result?.ok);
+                  const passed = Number(scenarioCheck.result?.passed ?? 0);
+                  const totalSteps = Number(scenarioCheck.result?.total ?? 0);
+                  return (
+                    <div className="rail-sub" style={{ marginBottom: 8 }}>
+                      情境測試狀態：
+                      <span className={`src-pill ${ok ? 'user' : 'tbd'}`}>
+                        {ok ? `通過 (${passed}/${totalSteps})` : `未通過 (${passed}/${totalSteps})`}
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 <textarea
                   className="spec-code-editor"

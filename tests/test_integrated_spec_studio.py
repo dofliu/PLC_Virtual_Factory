@@ -29,7 +29,7 @@ def test_vendored_core_is_active_and_has_sync_meta() -> None:
     meta = get_plc_st_auto_sync_meta()
     assert meta.get("upstream_repo") == "dofliu/PLC_ST_Auto"
     assert len(str(meta.get("upstream_short_commit") or "")) >= 7
-    assert meta.get("upstream_short_commit") == "53f08ca"
+    assert meta.get("upstream_short_commit") == "5ad35ef"
     assert meta.get("source_mode") == "vendored"
 
 
@@ -747,6 +747,160 @@ def test_multi_sensor_single_line_analog_scale_extraction() -> None:
     assert scales["%IW98"]["eng_min"] == 0 and scales["%IW98"]["eng_max"] == 35 and scales["%IW98"]["unit"] == "m/s"
     assert scales["%IW100"]["eng_min"] == -90 and scales["%IW100"]["eng_max"] == 90 and scales["%IW100"]["unit"] == "deg"
     assert scales["%IW102"]["eng_min"] == 0 and scales["%IW102"]["eng_max"] == 85 and scales["%IW102"]["unit"] == "deg"
+
+
+def test_synced_5ad35ef_qa5_llm_retry_and_spec_telemetry(monkeypatch) -> None:
+    import types
+    import plc_st.llm as plc_llm
+    from virtual_factory.ai_builder import llm_client
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake-key-for-unit")
+    monkeypatch.setattr(plc_llm.time, "sleep", lambda _s: None)
+
+    class _FakeTransientError(Exception):
+        def __init__(self, status_code: int, message: str, headers: dict | None = None):
+            super().__init__(message)
+            self.status_code = status_code
+            self.message = message
+            self.headers = headers or {}
+
+    attempts = {"n": 0}
+
+    class _FakeCompletions:
+        def create(self, **_kwargs):
+            attempts["n"] += 1
+            if attempts["n"] <= 2:
+                raise _FakeTransientError(429, "rate limit", {"Retry-After": "1"})
+            msg = types.SimpleNamespace(content="OK_RETRY_RESPONSE")
+            choice = types.SimpleNamespace(message=msg)
+            return types.SimpleNamespace(choices=[choice])
+
+    class _FakeOpenAI:
+        def __init__(self, **_kwargs):
+            self.chat = types.SimpleNamespace(completions=_FakeCompletions())
+
+    import openai
+
+    monkeypatch.setattr(openai, "OpenAI", _FakeOpenAI)
+    resp = llm_client.call_llm(
+        provider="openai",
+        model="gpt-5.4",
+        system_prompt="sys",
+        user_prompt="usr",
+        max_retries=3,
+    )
+    assert resp.text == "OK_RETRY_RESPONSE"
+    assert attempts["n"] == 3
+    assert len(resp.retries) == 2
+    assert resp.retries[0]["status"] == 429
+
+    # Hopeless quota error must NOT be retried
+    quota_attempts = {"n": 0}
+
+    class _QuotaCompletions:
+        def create(self, **_kwargs):
+            quota_attempts["n"] += 1
+            raise _FakeTransientError(429, "insufficient_quota: billing_hard_limit reached")
+
+    class _QuotaOpenAI:
+        def __init__(self, **_kwargs):
+            self.chat = types.SimpleNamespace(completions=_QuotaCompletions())
+
+    monkeypatch.setattr(openai, "OpenAI", _QuotaOpenAI)
+    try:
+        llm_client.call_llm(
+            provider="openai",
+            model="gpt-5.4",
+            system_prompt="sys",
+            user_prompt="usr",
+            max_retries=3,
+        )
+        assert False, "Expected LLMError for insufficient_quota"
+    except llm_client.LLMError as exc:
+        assert exc.status == 429
+        assert exc.temporary is False
+        assert quota_attempts["n"] == 1
+
+    # Mock /api/spec/draft exposes retries telemetry list
+    app = create_app(scene_id="conveyor_sorting", auto_start=False)
+    with TestClient(app) as client:
+        r = client.post("/api/spec/draft", json={"requirement": "簡單泵浦啟停控制", "provider": "mock"})
+        assert r.status_code == 200
+        assert r.json()["retries"] == []
+
+
+def test_step2_stub_guard_and_real_engineering_scales() -> None:
+    from virtual_factory.spec_studio.spec_service import (
+        check_st_against_spec,
+        check_st_non_stub,
+        validate_spec,
+    )
+
+    stub_st = (
+        "PROGRAM DeadStub\n"
+        "VAR_INPUT I_StartPB : BOOL; END_VAR\n"
+        "VAR_OUTPUT Q_Up : BOOL; Q_Down : BOOL; END_VAR\n"
+        "Q_Up := FALSE;\n"
+        "Q_Down := FALSE;\n"
+        "END_PROGRAM\n"
+    )
+    assert check_st_non_stub(stub_st) is not None
+
+    real_st = (
+        "PROGRAM FreightMini\n"
+        "VAR_INPUT\n"
+        "  I_StartPB : BOOL;\n"
+        "  AI_CarLoadKg : REAL;\n"
+        "END_VAR\n"
+        "VAR_OUTPUT\n"
+        "  Q_DoorCloseCmd : BOOL;\n"
+        "  Q_OverloadBuzzer : BOOL;\n"
+        "  AQ_DriveSpeedPct : REAL;\n"
+        "END_VAR\n"
+        "VAR CONSTANT\n"
+        "  OVERLOAD_LIMIT_KG : REAL := 2000.0;\n"
+        "END_VAR\n"
+        "IF I_StartPB AND (AI_CarLoadKg < OVERLOAD_LIMIT_KG) THEN\n"
+        "  Q_DoorCloseCmd := TRUE;\n"
+        "  AQ_DriveSpeedPct := 85.0;\n"
+        "ELSE\n"
+        "  Q_DoorCloseCmd := FALSE;\n"
+        "  AQ_DriveSpeedPct := 0.0;\n"
+        "END_IF;\n"
+        "Q_OverloadBuzzer := AI_CarLoadKg >= OVERLOAD_LIMIT_KG;\n"
+        "END_PROGRAM\n"
+    )
+    assert check_st_non_stub(real_st) is None
+
+    spec = {
+        "spec_version": 1,
+        "project": "FreightMini",
+        "units": [
+            {
+                "name": "FreightMini",
+                "io": [
+                    {"name": "I_StartPB", "type": "BOOL", "direction": "IN", "contact": "NO"},
+                    {"name": "AI_CarLoadKg", "type": "REAL", "direction": "IN", "address": "%IW64", "comment": "載重 0..2500 kg"},
+                    {"name": "Q_DoorCloseCmd", "type": "BOOL", "direction": "OUT"},
+                    {"name": "Q_OverloadBuzzer", "type": "BOOL", "direction": "OUT"},
+                    {"name": "AQ_DriveSpeedPct", "type": "REAL", "direction": "OUT", "address": "%QW64", "comment": "速度 0..100 %"},
+                ],
+                "setpoints": [{"name": "OVERLOAD_LIMIT_KG", "value": 2000, "unit": "kg", "source": "user"}],
+                "timeouts": [],
+                "sequences": [{"name": "Run", "steps": ["Start"]}],
+                "interlocks": [],
+                "safety_functions": [],
+                "open_questions": [],
+            }
+        ],
+    }
+    val = validate_spec(spec)
+    scales = val["analog_scales"]
+    assert scales["%IW64"]["unit"] == "kg" and scales["%IW64"]["eng_max"] == 2500
+    assert "%QW64" in scales and scales["%QW64"]["unit"] == "%" and scales["%QW64"]["eng_max"] == 100
+
+    chk = check_st_against_spec(spec, real_st, profile="siemens-s7-1200")
+    assert chk["ok"] is True, chk["issues"]
 
 
 

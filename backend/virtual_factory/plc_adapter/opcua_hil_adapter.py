@@ -17,14 +17,18 @@ Supports two live operating modes matching `ModbusHilPLCAdapter`:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from asyncua import Client, Server, ua, uamethod
+from asyncua.server.user_managers import User, UserManager, UserRole
 
+from ..config import PROJECT_ROOT
 from .base import BasePLCAdapter, CheckIssue, IOVariableMeta, PLCAdapterError, PLCStepResult
 from .direct_adapter import DirectPLCAdapter
 
@@ -38,6 +42,88 @@ logging.getLogger("asyncua").setLevel(logging.WARNING)
 
 HIL_META_NS_URI = "urn:plc-virtual-factory:meta"
 HIL_TAG_NS_URI = "urn:plc-virtual-factory:hil"
+
+SUPPORTED_SECURITY_POLICIES = ("None", "Basic256Sha256", "Aes128Sha256RsaOaep", "Aes256Sha256RsaPss")
+SUPPORTED_SECURITY_MODES = ("None", "Sign", "SignAndEncrypt")
+DEFAULT_CERT_DIR = PROJECT_ROOT / ".opcua_certs"
+
+
+def _normalize_security(policy: str | None, mode: str | None) -> tuple[str, str]:
+    pol_raw = (policy or "None").strip()
+    pol_map = {p.lower(): p for p in SUPPORTED_SECURITY_POLICIES}
+    pol = pol_map.get(pol_raw.lower())
+    if not pol:
+        raise PLCAdapterError(f"不支援的 OPC UA Security Policy: {policy!r}")
+    mode_raw = (mode or ("None" if pol == "None" else "SignAndEncrypt")).strip()
+    mode_map = {m.lower(): m for m in SUPPORTED_SECURITY_MODES}
+    sec_mode = mode_map.get(mode_raw.lower())
+    if not sec_mode:
+        raise PLCAdapterError(f"不支援的 OPC UA Message Security Mode: {mode!r}")
+    if pol == "None":
+        return "None", "None"
+    if sec_mode == "None":
+        sec_mode = "SignAndEncrypt"
+    return pol, sec_mode
+
+
+def ensure_opcua_certs(
+    role: str = "client",
+    cert_dir: Path | None = None,
+    common_name: str | None = None,
+) -> tuple[Path, Path]:
+    """Ensure self-signed OPC UA X.509 certificate + RSA private key PEM files exist."""
+    from asyncua.crypto.cert_gen import generate_self_signed_app_certificate
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509 import DNSName, IPAddress, UniformResourceIdentifier
+    from cryptography.x509.oid import ExtendedKeyUsageOID
+
+    target_dir = Path(cert_dir) if cert_dir else DEFAULT_CERT_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+    role_norm = "server" if role == "server" else "client"
+    cert_path = target_dir / f"opcua_{role_norm}_cert.pem"
+    key_path = target_dir / f"opcua_{role_norm}_key.pem"
+    if cert_path.is_file() and key_path.is_file():
+        return cert_path, key_path
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    app_uri = "urn:freeopcua:python:server" if role_norm == "server" else "urn:freeopcua:client"
+    cn = common_name or ("PLC-Virtual-Factory-OPCUA-Gateway" if role_norm == "server" else "PLC-Virtual-Factory-OPCUA-HIL")
+    eku = [ExtendedKeyUsageOID.SERVER_AUTH] if role_norm == "server" else [ExtendedKeyUsageOID.CLIENT_AUTH]
+    cert = generate_self_signed_app_certificate(
+        private_key=private_key,
+        common_name=cn,
+        names={"organizationName": "PLC Virtual Factory", "countryName": "TW"},
+        subject_alt_names=[
+            UniformResourceIdentifier(app_uri),
+            DNSName("localhost"),
+            IPAddress(ipaddress.ip_address("127.0.0.1")),
+        ],
+        extended=eku,
+        days=3650,
+    )
+    key_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    cert_pem = cert.public_bytes(serialization.Encoding.PEM)
+    key_path.write_bytes(key_pem)
+    cert_path.write_bytes(cert_pem)
+    return cert_path, key_path
+
+
+class _StaticUserManager(UserManager):
+    """Simple username/password authenticator for embedded VirtualPLCOpcUaGateway."""
+
+    def __init__(self, username: str, password: str) -> None:
+        self._username = username
+        self._password = password
+
+    def get_user(self, iserver: Any, username: str | None = None, password: str | None = None, certificate: Any = None):
+        if username == self._username and (password or "") == self._password:
+            return User(role=UserRole.User)
+        return None
 
 TELEMETRY_NODES = (
     ("__state__", "INT"),
@@ -191,6 +277,13 @@ class OpcUaHilPLCAdapter(BasePLCAdapter):
         timeout_s: float = 2.0,
         wiring_map: WiringMap | None = None,
         scene_id: str = "conveyor_sorting",
+        security_policy: str = "None",
+        security_mode: str = "None",
+        username: str = "",
+        password: str = "",
+        client_cert_path: str = "",
+        client_key_path: str = "",
+        server_cert_path: str = "",
     ) -> None:
         url = (endpoint_url or "opc.tcp://127.0.0.1:4840").strip()
         if not url.lower().startswith("opc.tcp://"):
@@ -201,6 +294,12 @@ class OpcUaHilPLCAdapter(BasePLCAdapter):
         self.namespace_index = max(1, int(namespace_index))
         self.timeout_s = max(0.3, float(timeout_s))
         self.scene_id = scene_id
+        self.security_policy, self.security_mode = _normalize_security(security_policy, security_mode)
+        self.username = (username or "").strip()
+        self._password = password or ""
+        self.client_cert_path = (client_cert_path or "").strip()
+        self.client_key_path = (client_key_path or "").strip()
+        self.server_cert_path = (server_cert_path or "").strip()
         self._wiring_map = wiring_map
         self._layout = _extract_opcua_layout(wiring_map, scene_id, self.namespace_index)
 
@@ -265,6 +364,16 @@ class OpcUaHilPLCAdapter(BasePLCAdapter):
             "C_CycleCount",
         )
 
+    def _resolve_client_certs(self) -> tuple[str, str]:
+        if self.client_cert_path and self.client_key_path:
+            if not Path(self.client_cert_path).is_file():
+                raise PLCAdapterError(f"找不到 OPC UA 用戶端憑證檔案: {self.client_cert_path}")
+            if not Path(self.client_key_path).is_file():
+                raise PLCAdapterError(f"找不到 OPC UA 用戶端私鑰檔案: {self.client_key_path}")
+            return self.client_cert_path, self.client_key_path
+        cert_p, key_p = ensure_opcua_certs("client")
+        return str(cert_p), str(key_p)
+
     async def _async_connect(self) -> None:
         if self._client is not None:
             try:
@@ -272,6 +381,18 @@ class OpcUaHilPLCAdapter(BasePLCAdapter):
             except Exception:
                 pass
         client = Client(url=self.endpoint_url, timeout=self.timeout_s)
+        if self.username:
+            client.set_user(self.username)
+            if self._password:
+                client.set_password(self._password)
+        if self.security_policy != "None":
+            cert_p, key_p = self._resolve_client_certs()
+            sec_str = f"{self.security_policy},{self.security_mode},{cert_p},{key_p}"
+            if self.server_cert_path:
+                if not Path(self.server_cert_path).is_file():
+                    raise PLCAdapterError(f"找不到 OPC UA 伺服器憑證檔案: {self.server_cert_path}")
+                sec_str += f",{self.server_cert_path}"
+            await client.set_security_string(sec_str)
         t0 = time.perf_counter()
         await client.connect()
         self._record_rtt((time.perf_counter() - t0) * 1000.0)
@@ -542,6 +663,10 @@ class OpcUaHilPLCAdapter(BasePLCAdapter):
                 "remote_alarm_code": self._remote_alarm_code,
                 "remote_cycle_count": self._remote_cycle_count,
                 "last_error": self._last_error,
+                "security_policy": self.security_policy,
+                "security_mode": self.security_mode,
+                "auth_mode": "username" if self.username else "anonymous",
+                "username": self.username,
                 "remote_outputs_sample": dict(list(self._remote_outputs.items())[:10]),
             }
 
@@ -567,12 +692,21 @@ class VirtualPLCOpcUaGateway:
         host: str = "127.0.0.1",
         port: int = 0,
         scan_ms: int = 10,
+        security_policy: str = "None",
+        security_mode: str = "None",
+        username: str = "",
+        password: str = "",
+        cert_dir: Path | None = None,
     ) -> None:
         self.host = (host or "127.0.0.1").strip()
         self.port = int(port) if int(port) > 0 else _find_free_port(self.host)
         self.endpoint_url = f"opc.tcp://{self.host}:{self.port}"
         self.scan_ms = max(5, int(scan_ms))
         self.scene_id = scene_id
+        self.security_policy, self.security_mode = _normalize_security(security_policy, security_mode)
+        self.username = (username or "").strip()
+        self._password = password or ""
+        self._cert_dir = cert_dir
         self._st_code = st_code
         self._wiring_map = wiring_map
         self._layout = _extract_opcua_layout(wiring_map, scene_id, 3)
@@ -594,10 +728,19 @@ class VirtualPLCOpcUaGateway:
         self._bg.run(self._start_server(), timeout=10.0)
 
     async def _start_server(self) -> None:
-        server = Server()
+        user_mgr = _StaticUserManager(self.username, self._password) if self.username else None
+        server = Server(user_manager=user_mgr)
         await server.init()
         server.set_endpoint(self.endpoint_url)
         server.set_server_name("PLC Virtual Factory OPC UA HIL Gateway")
+        if self.username:
+            server.set_identity_tokens([ua.UserNameIdentityToken])
+        if self.security_policy != "None":
+            srv_cert, srv_key = ensure_opcua_certs("server", cert_dir=self._cert_dir)
+            await server.load_certificate(str(srv_cert))
+            await server.load_private_key(str(srv_key))
+            pol_type = getattr(ua.SecurityPolicyType, f"{self.security_policy}_{self.security_mode}")
+            server.set_security_policy([pol_type])
         await server.register_namespace(HIL_META_NS_URI)
         self._ns_idx = await server.register_namespace(HIL_TAG_NS_URI)
         self._server = server
@@ -741,6 +884,10 @@ class VirtualPLCOpcUaGateway:
             "tag_count": self._layout["total_tags"],
             "state_raw": self._last_state_raw,
             "alarm_code": self._last_alarm_code,
+            "security_policy": self.security_policy,
+            "security_mode": self.security_mode,
+            "auth_required": bool(self.username),
+            "username": self.username,
         }
 
     def close(self) -> None:

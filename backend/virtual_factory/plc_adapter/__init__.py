@@ -52,6 +52,13 @@ def create_adapter(
             namespace_index=int(kwargs.get("opcua_ns") or 3),
             wiring_map=kwargs.get("wiring_map"),
             scene_id=str(kwargs.get("scene_id") or "conveyor_sorting"),
+            security_policy=str(kwargs.get("opcua_security_policy") or "None"),
+            security_mode=str(kwargs.get("opcua_security_mode") or "None"),
+            username=str(kwargs.get("opcua_username") or ""),
+            password=str(kwargs.get("opcua_password") or ""),
+            client_cert_path=str(kwargs.get("opcua_client_cert") or ""),
+            client_key_path=str(kwargs.get("opcua_client_key") or ""),
+            server_cert_path=str(kwargs.get("opcua_server_cert") or ""),
         )
     raise PLCAdapterError(
         f"Unsupported PLC adapter mode: {mode!r} (expected 'direct', 'http', 'modbus_hil', or 'opcua_hil')"
